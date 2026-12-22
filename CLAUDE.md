@@ -16,7 +16,7 @@ Turbo monorepo (`workspaces: packages/*, apps/*`).
 - `apps/*` — widget (`ui`, not published on its own) and backend (`api`, published as the single
   npm package `sentix-ai`, which also carries the built widget and bundles `packages/*`).
 - `skills/` — Agent Skills that scaffold new plug-in implementations (see `## Skills` below).
-- `changelog/` — one dated file per change (see `## Every code change` below).
+- `changelog/` — one dated file per change (see `## Every code change` below). Gitignored: a local log for developers and AI agents only. The public record is the single `CHANGELOG.md`.
 
 ## Every code change
 
