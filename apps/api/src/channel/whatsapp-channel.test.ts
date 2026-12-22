@@ -85,6 +85,32 @@ describe("extractInboundMessages", () => {
     assert.deepEqual(extractInboundMessages("not an object"), []);
   });
 
+  it("maps a button tap to its title as the text and its id as the selection (B3)", () => {
+    const result = extractInboundMessages(
+      webhookPayload([{ id: "m1", from: "a", timestamp: "1", type: "interactive", interactive: { type: "button_reply", button_reply: { id: "billing", title: "Billing" } } }]),
+    );
+    assert.deepEqual(result, [{ waMessageId: "m1", from: "a", timestampSeconds: "1", text: "Billing", selectionValue: "billing" }]);
+  });
+
+  it("maps a list row tap the same way (B3)", () => {
+    const result = extractInboundMessages(
+      webhookPayload([{ id: "m1", from: "a", timestamp: "1", type: "interactive", interactive: { type: "list_reply", list_reply: { id: "support", title: "Support", description: "x" } } }]),
+    );
+    assert.deepEqual(result, [{ waMessageId: "m1", from: "a", timestampSeconds: "1", text: "Support", selectionValue: "support" }]);
+  });
+
+  it("skips an interactive message with no usable reply", () => {
+    assert.deepEqual(extractInboundMessages(webhookPayload([{ id: "m1", from: "a", timestamp: "1", type: "interactive", interactive: { type: "nfm_reply" } }])), []);
+  });
+
+  it("keeps a media caption as the message text (B3)", () => {
+    const [message] = extractInboundMessages(
+      webhookPayload([{ id: "m1", from: "a", timestamp: "1", type: "image", image: { id: "media1", mime_type: "image/jpeg", caption: "my invoice" } }]),
+    );
+    assert.equal(message.text, "my invoice");
+    assert.equal(message.media?.id, "media1");
+  });
+
   it("skips a message of an unrecognized type", () => {
     assert.deepEqual(extractInboundMessages(webhookPayload([{ id: "m1", from: "a", timestamp: "1", type: "reaction", reaction: {} }])), []);
   });
@@ -239,6 +265,17 @@ describe("WhatsAppChannelAdapter.ingest", () => {
       token: "155",
       attachments: undefined,
     });
+  });
+
+  it("carries a tapped option's id as the selection (B3)", async () => {
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id");
+    const request = await adapter.ingest({
+      message: { waMessageId: "w1", from: "155", timestampSeconds: "1", text: "Billing", selectionValue: "billing" },
+      conversationId: "conv-1",
+      token: "155",
+      turnId: "turn-1",
+    });
+    assert.deepEqual(request.message, { content: "Billing", source: "user", selection: { value: "billing" } });
   });
 
   it("includes attachment metadata when present", async () => {

@@ -139,6 +139,133 @@ describe("ChatbotWidgetImpl — features.startOnOpen", () => {
   });
 });
 
+/**
+ * Runs `body` with a just-enough fake `document` for `mount("body")` to succeed and with the Preact
+ * render step stubbed out, so the opening behaviour of a window that is already open at mount time
+ * can be tested without a DOM library.
+ */
+function withFakeDocument(widget: ChatbotWidgetImpl, body: () => void): void {
+  const fakeElement = (): Record<string, unknown> => ({
+    style: {},
+    appendChild: () => undefined,
+    remove: () => undefined,
+  });
+  const fakeBody = fakeElement();
+  const original = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: {
+      body: fakeBody,
+      head: fakeBody,
+      getElementById: () => ({}),
+      createElement: fakeElement,
+      querySelector: () => fakeBody,
+    },
+  });
+  try {
+    Object.assign(widget, { renderTree: () => undefined });
+    body();
+  } finally {
+    if (original) Object.defineProperty(globalThis, "document", original);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+}
+
+describe("ChatbotWidgetImpl — a window that is already open when it mounts (B9, B10)", () => {
+  it("floating + autoInit + startOnOpen sends exactly one start turn at mount", () => {
+    const { widget, transport } = makeWidget({ features: { startOnOpen: true } });
+    // `makeWidget` turns autoInit off; the window itself must still begin open, as it does by default.
+    widget.store.setState({ windowOpen: true });
+
+    withFakeDocument(widget, () => widget.mount("body"));
+
+    assert.equal(transport.calls.length, 1);
+    assert.deepEqual(transport.calls[0].message.selection, { value: GUIDED_START_VALUE });
+
+    // Closing and reopening must not send a second one.
+    widget.closeWindow();
+    widget.openWindow();
+    assert.equal(transport.calls.length, 1);
+  });
+
+  it("a closed floating window sends nothing at mount, only on first open", () => {
+    const { widget, transport } = makeWidget({ features: { startOnOpen: true } });
+    widget.store.setState({ windowOpen: false });
+
+    withFakeDocument(widget, () => widget.mount("body"));
+    assert.equal(transport.calls.length, 0);
+
+    widget.openWindow();
+    assert.equal(transport.calls.length, 1);
+  });
+
+  it("shows the normal greeting at mount when the window starts open and startOnOpen is off", () => {
+    const { widget, transport } = makeWidget();
+    widget.store.setState({ windowOpen: true });
+
+    withFakeDocument(widget, () => widget.mount("body"));
+
+    assert.equal(transport.calls.length, 0);
+    assert.equal(widget.store.getState().transcript[0]?.kind, "agent_text");
+  });
+
+  it("shows a configured i18n greeting above the start turn instead of dropping it", () => {
+    const { widget, transport } = makeWidget({
+      features: { startOnOpen: true },
+      i18n: { strings: { greeting: "Welcome to Acme" } },
+    });
+
+    widget.openWindow();
+
+    const [first] = widget.store.getState().transcript;
+    assert.equal(first.kind, "agent_text");
+    assert.equal(first.kind === "agent_text" ? first.content : "", "Welcome to Acme");
+    assert.equal(transport.calls.length, 1);
+
+    // Reopening does not repeat the bubble.
+    widget.closeWindow();
+    widget.openWindow();
+    assert.equal(widget.store.getState().transcript.length, 1);
+  });
+
+  it("shows the configured greeting again for the new conversation after a reset", () => {
+    const { widget, transport } = makeWidget({
+      features: { startOnOpen: true },
+      i18n: { strings: { greeting: "Welcome to Acme" } },
+    });
+    widget.openWindow();
+    widget.resetConversation();
+
+    assert.equal(transport.calls.length, 2);
+    const items = widget.store.getState().transcript;
+    assert.equal(items.length, 1);
+    assert.equal(items[0].kind === "agent_text" ? items[0].content : "", "Welcome to Acme");
+  });
+});
+
+describe("ChatbotWidgetImpl — remembering a signed question (B5)", () => {
+  it("sends the backend's signed note about a ui block back with the next turn", () => {
+    const { widget, transport } = makeWidget();
+    widget.submitUserText("hi");
+    const turnId = transport.calls[0].turnId;
+    const signed = {
+      role: "assistant" as const,
+      content: '[Asked the visitor: "Pincode?"]',
+      conversationId: "conv-1",
+      turnId,
+      sequence: 2,
+      signature: "sig",
+    };
+    transport.emit(turnId, { type: "ui", block: { kind: "text_input", label: "Pincode?" }, signed });
+    transport.emit(turnId, { type: "done", turnId });
+
+    widget.submitUserText("560001");
+
+    const sent = transport.calls[1].transcriptSoFar ?? [];
+    assert.ok(sent.some((entry) => entry.role === "assistant" && entry.content.includes("Pincode?")));
+  });
+});
+
 describe("ChatbotWidgetImpl — R5 missing apiUrl", () => {
   it("shows a visible configuration error, locks the composer and never answers", () => {
     const originalError = console.error;

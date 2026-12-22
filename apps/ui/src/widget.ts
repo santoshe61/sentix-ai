@@ -245,9 +245,10 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     target.appendChild(container);
     this.container = container;
     this.renderTree();
-    // An embedded widget is visible the moment it mounts, so that is its "first open". (A floating
-    // widget starts the conversation when the launcher is clicked, see `openWindow`.)
-    if (this.store.getState().mode === "embedded") this.maybeSendStart();
+    // A window that is already open when it mounts (an embedded widget always is; a floating one
+    // is when `autoInit` is on) never goes through `openWindow()`, so its first open happens here.
+    // Without this a floating window stayed empty until the visitor closed and reopened it (B9).
+    if (this.store.getState().windowOpen) this.ensureGreeting();
   }
 
   /**
@@ -322,12 +323,18 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
    *  to the backend: purely a widget-authored courtesy message, same category as the
    *  `sendMessage(msg, null)` system-notice case. */
   private ensureGreeting(): void {
-    // Guided mode: the server's start menu is the greeting, so a local one would show twice.
+    const state = this.store.getState();
+    // Guided mode: the server's start node is the greeting, so the random local one would show
+    // twice and is skipped. A greeting the host wrote on purpose (`i18n.strings.greeting`) is still
+    // shown, above the start turn's reply, because the host asked for that text (B10).
     if (this.config.features?.startOnOpen === true) {
+      const configured = this.config.i18n?.strings?.greeting;
+      if (configured && state.transcript.length === 0 && this.startSentFor !== state.conversationId) {
+        this.pushTranscriptItem({ id: generateId(), kind: "agent_text", content: configured });
+      }
       this.maybeSendStart();
       return;
     }
-    const state = this.store.getState();
     if (state.transcript.length > 0) return;
     // Without an `i18n.strings.greeting` override, the greeting varies: a random salutation
     // (Hi / Hello / Hey, or the time-of-day one that is true now). A configured string is used
@@ -436,7 +443,8 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     // otherwise the next open does it.
     this.startSentFor = null;
     this.applyConfigurationNotice();
-    if (fresh.windowOpen) this.maybeSendStart();
+    // `ensureGreeting` also re-shows a configured greeting above the new start turn (B10).
+    if (fresh.windowOpen && this.config.features?.startOnOpen === true) this.ensureGreeting();
   }
 
   // ---------------------------------------------------------------------------------------
@@ -805,6 +813,12 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
           break;
         }
         this.pushTranscriptItem({ id: generateId(), kind: "ui_block", block: event.block, locked: false });
+        // Same as a `text` event's `signed`: the backend's note of what was just asked (B5),
+        // held verbatim so the next turn can send it back as part of the history.
+        if (event.signed) {
+          this.clientHeldHistoryDetected = true;
+          this.clientHeldTranscript.push(event.signed);
+        }
         // "asked" stage — fires before the user has done anything, specifically so a host page
         // can register its own client-side validation against `constraints` ahead of the user
         // submitting a value, not only find out what was asked after the fact.

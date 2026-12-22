@@ -94,7 +94,7 @@ http.createServer(bot.handler).listen(3000);
 **Frontend**: one script tag. The bundle contains its own CSS, so nothing else is needed.
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/sentix-ai@0.0.1/dist/chatbot.js"
+<script src="https://cdn.jsdelivr.net/npm/sentix-ai@0.0.1/dist/chatbot.min.js"
         integrity="sha384-..." crossorigin="anonymous"></script>
 <script>
   new window.Chatbot({
@@ -106,7 +106,7 @@ http.createServer(bot.handler).listen(3000);
 ```
 
 - Pin an exact version in the URL, and add the SRI `integrity` hash published with that release
-  (`dist/chatbot.js.sri` in the package). A floating "latest" URL is a supply-chain risk, because
+  (`dist/chatbot.min.js.sri` in the package). A floating "latest" URL is a supply-chain risk, because
   this script runs on your visitors' pages.
 - `connection.apiUrl` is the only required widget setting beyond the agent's name. With an empty
   `apiUrl` the widget shows a "not set up" notice and sends nothing.
@@ -393,7 +393,7 @@ There are two ways to hold history, and one setting picks between them: `storage
 | | **Client-held** (no `storageAdaptor`, the default) | **Server-held** (`storageAdaptor` set) |
 |---|---|---|
 | Who keeps the transcript | The widget, resending it each turn | Your storage |
-| Tamper protection | Every assistant and tool message is signed with an HMAC. A forged, edited or reordered prior message is dropped. | Not needed |
+| Tamper protection | Every assistant message is signed with an HMAC, and so is the short note about each question or file the bot showed (for example `[Asked the visitor: "Pincode?"]`, so the model knows what a later answer such as `560001` refers to). A forged, edited or reordered prior message is dropped. Tool results are not kept between turns. | Not needed |
 | Setup | Set `security.transcriptSigningSecret` for more than one instance | Implement 4 methods |
 | WhatsApp | No memory across messages (no client to resend) | Recommended |
 
@@ -749,12 +749,13 @@ const chatbot = new window.Chatbot({
 | | `lockInputOnceUserResponded` | `true` | One reply out at a time. `false` lets users send several messages while the bot is working. |
 | | `lockInputOnFormRequest` | `true` | Locks the composer while a bot question (`text_input`, `options`) is unanswered. |
 | | `confirmEndChat` | `true` | Confirm prompt before the header's end-chat control ends the conversation. |
-| | `startOnOpen` | `false` | Sends one silent start turn on first open. Use with guided mode. |
+| | `startOnOpen` | `false` | Sends one silent start turn on first open, including a window that starts open. Use with guided mode. |
 | `i18n` | `locale` | browser locale | Sent with each turn so the model answers in that language. |
 | | `strings` | built-in English | Override copy. Known keys: `composerPlaceholder`, `greeting`, `endChatWarning`, `formPendingPlaceholder`, `retryLabel`, `configErrorMessage`, `linkButtonBlocked`, `combineNonImage`, `combineTooLarge`. Unknown keys are ignored. |
 
 If you do not set `i18n.strings.greeting`, the opening bubble is random (Hi, Hello, Hey, or a
-time-of-day greeting that fits the visitor's local time).
+time-of-day greeting that fits the visitor's local time). With `startOnOpen` on, the random one is
+skipped (the server's start node is the greeting); a `greeting` you set is still shown above it.
 
 ### Methods
 

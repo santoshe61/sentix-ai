@@ -83,12 +83,12 @@ separate frontend package and no other package to install. It serves three kinds
 | You are... | What you do |
 |---|---|
 | **Frontend only** (you already have a backend that speaks the Chat Protocol) | Load the widget from the npm CDN with one `<script>` tag. The bundle injects its own CSS; there is nothing else to install or import. |
-| **Backend only** | `npm install sentix-ai`, then `createChatbotServer()` (or `createGuidedServer()` from `sentix-ai/guided`). |
+| **Backend only** | `npm install sentix-ai ai zod` (plus a provider such as `@ai-sdk/openai`), then `createChatbotServer()`. For the LLM-free guided mode, `npm install sentix-ai` alone is enough: `createGuidedServer()` from `sentix-ai/guided` needs neither `ai` nor `zod`. |
 | **Both** | Install the package in the backend and load the widget from the CDN in the frontend. Same package, same version. |
 
 ```html
 <!-- Frontend: pin the version, and add the SRI hash printed by `npm run package` -->
-<script src="https://cdn.jsdelivr.net/npm/sentix-ai@<version>/dist/chatbot.js"
+<script src="https://cdn.jsdelivr.net/npm/sentix-ai@<version>/dist/chatbot.min.js"
         integrity="sha384-..." crossorigin="anonymous"></script>
 ```
 
@@ -103,8 +103,11 @@ import type { ChatTurnRequest } from "sentix-ai/protocol"; // Chat Protocol type
 `"private": true` and never published on their own. At pack time `scripts/package-widget.mjs`
 copies their built output into the tarball (`bundleDependencies`), so installing `sentix-ai`
 is enough, and `sentix-ai/types` / `sentix-ai/protocol` re-export them for your own code.
-`unpkg` and `jsdelivr` in `apps/api/package.json` point at `dist/chatbot.js`, so the bare CDN URL
-`https://cdn.jsdelivr.net/npm/sentix-ai` also resolves to the widget.
+`unpkg` and `jsdelivr` in `apps/api/package.json` point at `dist/chatbot.min.js`, so the bare CDN URL
+`https://cdn.jsdelivr.net/npm/sentix-ai` also resolves to the widget. Pin `dist/chatbot.min.js` with the
+hash in `dist/chatbot.min.js.sri`. The package publishes that file itself (the same minified bytes as
+`dist/chatbot.js`), so the CDN serves it as published; if it were missing, jsDelivr would minify
+`chatbot.js` on its own and the hash could stop matching without notice.
 
 The widget (`apps/ui`) is a separate Turbo workspace with no runtime relationship to `apps/api` —
 `scripts/package-widget.mjs` is the seam that copies its built `dist/chatbot.js` into
@@ -116,7 +119,7 @@ again). The same script copies `docs/` (see "## Compliance documentation" below)
 
 ```bash
 npm run package         # from repo root — builds everything, then folds the widget bundle in.
-# apps/api/dist/chatbot.js and apps/api/dist/chatbot.js.sri now exist; the script also prints the
+# apps/api/dist/chatbot.min.js (and chatbot.js) plus their .sri files now exist; the script also prints the
 # exact <script> tag (version-pinned, integrity-checked) for this release.
 npm run release:verify  # packs, installs the tarball into an empty project, imports every entry
 # point, and fails if tests/dev fixtures leaked into the tarball. Needs network access.
@@ -152,8 +155,8 @@ Published as [`sentix-ai`](https://www.npmjs.com/package/sentix-ai); source at
    if you want to control when that happens.
 3. Or publish by hand: `npm login`, then `npm run release` (builds, then `changeset publish`;
    needs your 2FA code). The name `sentix-ai` is unscoped, so no npm organization is needed.
-4. Afterwards check that `https://cdn.jsdelivr.net/npm/sentix-ai@0.0.1/dist/chatbot.js` loads, and
-   publish the SRI hash from `dist/chatbot.js.sri` in your docs.
+4. Afterwards check that `https://cdn.jsdelivr.net/npm/sentix-ai@0.0.1/dist/chatbot.min.js` loads, and
+   publish the SRI hash from `dist/chatbot.min.js.sri` in your docs.
 
 `npm run release:verify` is the pre-flight check: it packs the package, installs the tarball into an
 empty project, imports every entry point, and type-checks a small consumer under both modern and
@@ -432,7 +435,9 @@ and the widget dev page pointed at it. In the browser console, `window.__chatbot
 "u1" })` logs in as a sample user.
 
 Widget side: set `features.startOnOpen: true` so the widget sends one silent start turn on first
-open (and shows no local greeting; the flow's start node is the greeting). Tapped options also send
+open (and shows no random local greeting; the flow's start node is the greeting. A greeting you set
+yourself in `i18n.strings.greeting` is still shown above it). This also works when the floating
+window starts open (`autoInit` on): the start turn is sent when the widget mounts. Tapped options also send
 `message.selection.value`. The widget renders option `description` as a muted second line,
 `link_button` blocks (only `https:` URLs and same-origin paths are opened), and merges several
 pictures into one image for an `attachment_request` that carries `combine` (WebP by default, retrying
@@ -441,7 +446,7 @@ button (`i18n.strings.retryLabel`). From a CDN, it is the same script tag as for
 "Distribution"):
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/sentix-ai@<version>/dist/chatbot.js" integrity="sha384-..." crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/sentix-ai@<version>/dist/chatbot.min.js" integrity="sha384-..." crossorigin="anonymous"></script>
 <script>
   new window.Chatbot({
     identity: { name: "Acme Support" },
@@ -477,7 +482,7 @@ Notes: `verifyAuth` is optional and a `null` result means an anonymous visitor; 
 `requiresAuth` answers anonymous users with `flow.authRequired` (text plus a link button).
 Conversation state lives in the `Store`, one turn at a time per conversation. Free text is matched
 to options by keywords (override with `matchIntent`) and never runs an `action` node by itself.
-The `./guided` subpath does not load `ai` or `zod`. New in `SecurityConfig`: `trustedProxy`, for the
+The `./guided` subpath does not load `ai` or `zod`, and they are optional peer dependencies of `sentix-ai`, so a guided-only install does not pull them in. An LLM server installs them itself: `npm install sentix-ai ai zod`. New in `SecurityConfig`: `trustedProxy`, for the
 per-IP rate limit behind a reverse proxy (a hop count or a function; default unchanged).
 
 **Node kinds.**
@@ -603,7 +608,9 @@ const server = createChatbotServer({
 ```
 
 Point Meta's App Dashboard webhook subscription at `https://your-host/webhooks/whatsapp` with
-the same `verifyToken`. Inbound text and media messages both work — media downloads through the
+the same `verifyToken`. Inbound text, media (a caption is kept as the message text) and taps on reply buttons or list
+rows all work — a tap arrives as the option's title with its `value` as `message.selection`, so a
+guided flow matches it exactly. Media downloads through the
 same `processAttachment` path described above, no separate wiring needed. Every `ui` block kind
 gets downgraded to WhatsApp's own message types (reply buttons for ≤3 short options, a list for
 more, a document/image link for `download_artifact`, plain text otherwise) — see

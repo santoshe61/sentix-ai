@@ -57,6 +57,12 @@ const widgetSource = join(repoRoot, "apps/ui/dist/chatbot.js");
 const apiDistDir = join(repoRoot, "apps/api/dist");
 const widgetDest = join(apiDistDir, "chatbot.js");
 const sriDest = join(apiDistDir, "chatbot.js.sri");
+/** The same bytes under the name jsDelivr expects for a minified build. Vite has already minified
+ *  `chatbot.js`, so nothing is transformed. Shipping the file ourselves means jsDelivr serves it
+ *  as published instead of generating its own `chatbot.min.js` with whatever Terser version it
+ *  runs that day, which would silently break a consumer's SRI hash (B11). */
+const minDest = join(apiDistDir, "chatbot.min.js");
+const minSriDest = join(apiDistDir, "chatbot.min.js.sri");
 const docsSource = join(repoRoot, "docs");
 const docsDest = join(repoRoot, "apps/api/docs");
 
@@ -107,6 +113,7 @@ requireBuilt(widgetSource, 'run "npm run build" (repo root) or "npm run build -w
 requireBuilt(apiDistDir, 'run "npm run build" (repo root) or "npm run build -w apps/api" first');
 
 copyFileSync(widgetSource, widgetDest);
+copyFileSync(widgetSource, minDest);
 cpSync(docsSource, docsDest, { recursive: true });
 requireBuilt(licenseSource, "the repo-root LICENSE file is missing");
 copyFileSync(licenseSource, licenseDest);
@@ -135,11 +142,14 @@ for (const pkg of vendoredPackages) {
 const digest = createHash("sha384").update(readFileSync(widgetDest)).digest("base64");
 const sri = `sha384-${digest}`;
 writeFileSync(sriDest, `${sri}\n`);
+// Identical bytes, so identical hash; written separately so each file has a `.sri` beside it.
+writeFileSync(minSriDest, `${sri}\n`);
 
 const { name, version } = JSON.parse(readFileSync(join(repoRoot, "apps/api/package.json"), "utf8"));
 
 console.log(`[package-widget] copied apps/ui/dist/chatbot.js -> apps/api/dist/chatbot.js`);
-console.log(`[package-widget] SRI hash written to apps/api/dist/chatbot.js.sri`);
+console.log(`[package-widget] copied it again as apps/api/dist/chatbot.min.js (the file the CDN serves as-is)`);
+console.log(`[package-widget] SRI hash written to apps/api/dist/chatbot.js.sri and chatbot.min.js.sri`);
 console.log(`[package-widget] copied docs/ -> apps/api/docs/`);
 console.log(`[package-widget] vendored ${vendoredPackages.map((p) => "@sentix-ai/" + p).join(", ")} into apps/api/node_modules`);
 console.log("");
@@ -147,6 +157,6 @@ console.log("Recommended <script> tag for this release (version-pinned, SRI-veri
 console.log('the design doc → "## Widget distribution & supply-chain integrity"):');
 console.log("");
 console.log(
-  `<script src="https://cdn.jsdelivr.net/npm/${name}@${version}/dist/chatbot.js" ` +
+  `<script src="https://cdn.jsdelivr.net/npm/${name}@${version}/dist/chatbot.min.js" ` +
     `integrity="${sri}" crossorigin="anonymous"></script>`,
 );

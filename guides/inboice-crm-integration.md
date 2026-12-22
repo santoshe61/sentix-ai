@@ -330,7 +330,7 @@ declare global {
   }
 }
 
-const CHATBOT_SCRIPT_URL = "https://cdn.jsdelivr.net/npm/sentix-ai@1.0.0/dist/chatbot.js"; // version-pinned, per the design doc's supply-chain section — add integrity="sha384-..." once a release publishes one
+const CHATBOT_SCRIPT_URL = "https://cdn.jsdelivr.net/npm/sentix-ai@1.0.0/dist/chatbot.min.js"; // version-pinned, per the design doc's supply-chain section — add integrity="sha384-..." once a release publishes one
 
 function loadChatbotScript(): Promise<void> {
   return new Promise((resolve, reject) => {

@@ -22,6 +22,7 @@ import type {
   VerifyAuth,
 } from "@sentix-ai/types";
 import type { LanguageModel } from "ai";
+import { describeUiBlockForHistory } from "./ui-history.js";
 import { mapHistoryToModelMessages, runTurn } from "../agent-runtime/run-turn.js";
 import { buildProcessAttachmentTool } from "../agent-runtime/process-attachment-tool.js";
 import { buildRequestOriginalAttachmentTool } from "../agent-runtime/request-original-attachment-tool.js";
@@ -350,6 +351,14 @@ export async function runTurnPipeline<TAuthUser>(
           const content = outputCheck.flagged ? "I can't help with that." : event.content;
           const signed = await persistAssistantText(deps, request, content);
           emitEvent(signed ? { ...event, content, signed } : { ...event, content });
+          return;
+        }
+        if (event.type === "ui") {
+          // B5: remember what the visitor was shown. A question rendered as a form is not
+          // assistant text, so without this the next turn holds the answer and not the question.
+          const description = describeUiBlockForHistory(event.block);
+          const signed = description ? await persistAssistantText(deps, request, description) : undefined;
+          emitEvent(signed ? { ...event, signed } : event);
           return;
         }
         emitEvent(event);

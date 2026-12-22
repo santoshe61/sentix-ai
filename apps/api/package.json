@@ -41,8 +41,8 @@
   ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "unpkg": "dist/chatbot.js",
-  "jsdelivr": "dist/chatbot.js",
+  "unpkg": "dist/chatbot.min.js",
+  "jsdelivr": "dist/chatbot.min.js",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -91,9 +91,19 @@
   },
   "dependencies": {
     "@sentix-ai/protocol": "0.0.1",
-    "@sentix-ai/types": "0.0.1",
+    "@sentix-ai/types": "0.0.1"
+  },
+  "peerDependencies": {
     "ai": "^7.0.84",
     "zod": "^4.5.2"
+  },
+  "peerDependenciesMeta": {
+    "ai": {
+      "optional": true
+    },
+    "zod": {
+      "optional": true
+    }
   },
   "bundleDependencies": [
     "@sentix-ai/protocol",
@@ -103,7 +113,9 @@
     "@ai-sdk/groq": "^4.0.37",
     "@ai-sdk/openai": "^4.0.56",
     "@types/node": "^22.7.0",
-    "typescript": "^5.6.0"
+    "ai": "^7.0.84",
+    "typescript": "^5.6.0",
+    "zod": "^4.5.2"
   },
   "engines": {
     "node": ">=22.5.0"

@@ -16,7 +16,7 @@ Turbo monorepo (`workspaces: packages/*, apps/*`).
 - `apps/*` — widget (`ui`, not published on its own) and backend (`api`, published as the single
   npm package `sentix-ai`, which also carries the built widget and bundles `packages/*`).
 - `skills/` — Agent Skills that scaffold new plug-in implementations (see `## Skills` below).
-- `changelog/` — one dated file per change (see `## Every code change` below).
+- `changelog/` — one dated file per change (see `## Every code change` below). Gitignored: a local log for developers and AI agents only. The public record is the single `CHANGELOG.md`.
 
 ## Every code change
 
@@ -44,6 +44,10 @@ Five checks, every time code changes — not for pure discussion/planning turns:
    request in full and confirm — explicitly, point by point — that every part of it was
    addressed. State what was done for each point; don't silently drop one because the rest
    went smoothly.
+
+## On Release & Publish
+
+1. Club all the `changelog/` entries and add a next release version entry in `CHANGELOG.md` on top of the versions section. Then remove those files from `changelog/`
 
 ## Code quality
 

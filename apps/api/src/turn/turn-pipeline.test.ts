@@ -1257,3 +1257,103 @@ describe("runTurnPipeline — reserved start turn (startOnOpen)", () => {
     assert.equal(messages.some((m) => m.event.type === "text" && m.event.content === "real answer"), true);
   });
 });
+
+describe("runTurnPipeline — the model remembers what it asked (B5)", () => {
+  const inputSchema = z.object({ topic: z.string() });
+
+  /** Step one calls `askPincode`; step two says a short line, as a model does after a question. */
+  function askingModel(): LanguageModel {
+    const usage = {
+      inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: 2, text: 2, reasoning: undefined },
+    };
+    return new MockLanguageModelV4({
+      doStream: [
+        {
+          stream: convertArrayToReadableStream([
+            { type: "stream-start", warnings: [] },
+            { type: "tool-call", toolCallId: "call-1", toolName: "askPincode", input: JSON.stringify({ topic: "delivery" }) },
+            { type: "finish", finishReason: { unified: "tool-calls", raw: undefined }, usage },
+          ]),
+        },
+        {
+          stream: convertArrayToReadableStream([
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "2" },
+            { type: "text-delta", id: "2", delta: "One moment." },
+            { type: "text-end", id: "2" },
+            { type: "finish", finishReason: { unified: "stop", raw: undefined }, usage },
+          ]),
+        },
+      ],
+    });
+  }
+
+  const askTool: ToolDefinition<typeof inputSchema> = {
+    name: "askPincode",
+    description: "Asks the visitor for their pincode.",
+    inputSchema,
+    async execute() {
+      return { ui: { kind: "text_input", label: "What is your pincode?", inputType: "number" } };
+    },
+  };
+
+  function depsFor(overrides: Partial<TurnPipelineDeps<unknown>>): TurnPipelineDeps<unknown> {
+    const store = new MemoryStore();
+    const events = new ServerEventBus();
+    return fakeDeps({
+      store,
+      events,
+      tools: [askTool],
+      guardrails: { moderation: { categories: OFF_MODERATION } },
+      gateway: new DefaultExecutionGateway({}, store, events),
+      systemPrompt: "x",
+      model: askingModel(),
+      ...overrides,
+    });
+  }
+
+  it("client-held mode: the ui event carries a signed note, and the next turn's history contains the question", async () => {
+    const deps = depsFor({});
+    const sent: ChatStreamMessage[] = [];
+    await runTurnPipeline(deps, fakeRequest({ turnId: "turn-1" }), (m) => sent.push(m), new AbortController().signal);
+
+    const uiMessage = sent.find((m) => m.event.type === "ui");
+    assert.ok(uiMessage && uiMessage.event.type === "ui");
+    assert.ok(uiMessage.event.signed, "the ui event should carry a signed history note");
+    assert.match(uiMessage.event.signed.content, /^\[Asked the visitor: "What is your pincode\?"/);
+
+    // The widget holds that entry and sends it back with the visitor's bare answer.
+    const history = await loadHistory(
+      deps,
+      fakeRequest({
+        turnId: "turn-2",
+        transcriptSoFar: [uiMessage.event.signed, { role: "user", content: "560001", turnId: "turn-2", sequence: 9 }],
+      }),
+    );
+    assert.deepEqual(history.map((h) => h.role), ["assistant", "user"]);
+    assert.match(history[0].content, /pincode/);
+  });
+
+  it("server-held mode: stores the note as an assistant message and sends no signed copy", async () => {
+    const saved: Array<{ role: string; content: string }> = [];
+    const storageAdaptor: StorageAdaptor = {
+      async saveMessage(_id, message) {
+        saved.push({ role: message.role, content: message.content });
+      },
+      async loadConversation() {
+        return null;
+      },
+      async saveFeedback() {},
+      async deleteConversation() {},
+    };
+    const deps = depsFor({ storageAdaptor });
+    const sent: ChatStreamMessage[] = [];
+    await runTurnPipeline(deps, fakeRequest({ turnId: "turn-1" }), (m) => sent.push(m), new AbortController().signal);
+
+    const uiMessage = sent.find((m) => m.event.type === "ui");
+    assert.ok(uiMessage && uiMessage.event.type === "ui");
+    assert.equal(uiMessage.event.signed, undefined);
+    assert.ok(saved.some((m) => m.role === "assistant" && m.content.includes("What is your pincode?")));
+  });
+});
