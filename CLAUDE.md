@@ -45,6 +45,10 @@ Five checks, every time code changes — not for pure discussion/planning turns:
    addressed. State what was done for each point; don't silently drop one because the rest
    went smoothly.
 
+## On Release & Publish
+
+1. Club all the `changelog/` entries and add a next release version entry in `CHANGELOG.md` on top of the versions section. Then remove those files from `changelog/`
+
 ## Code quality
 
 - **TypeScript strict, always.** `tsconfig.base.json` already sets `"strict": true` for every
