@@ -5,8 +5,10 @@
 # This file is a template, not something built inside this monorepo. Copy it (and
 # .dockerignore, and chatbot.config.example.js as a starting point) into your own deployment
 # directory, alongside:
-#   - package.json — must list "sentix-ai" (plus whichever AI SDK provider package and any
-#     dependencies your own tools/chatbot.config.js need) under "dependencies"
+#   - package.json — must list "sentix-ai", "ai" and "zod" (they are optional peer dependencies
+#     of sentix-ai, so npm does not install them for you; the standalone server is the LLM
+#     server and needs both), plus whichever AI SDK provider package and any dependencies your
+#     own tools/chatbot.config.js need, under "dependencies"
 #   - chatbot.config.js — your ChatbotServerConfig; see apps/api/src/standalone/load-config.ts
 #     in the sentix-ai repository for the exact contract (a plain object, or a function that
 #     returns/resolves one)
