@@ -42,7 +42,7 @@ jobs:
       # Packs apps/api and installs the tarball into a clean project before anything is published.
       - run: npm run release:verify
 
-      - uses: changesets/action@v1
+      - uses: changesets/action@v2
         with:
           version: npm run version
           publish: npm run release
