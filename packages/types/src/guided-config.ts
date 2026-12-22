@@ -1,0 +1,58 @@
+import type { GuidedFlow } from "./guided-flow.js";
+import type { IntentMatcher } from "./intent.js";
+import type { VerifyAuth } from "./auth.js";
+import type { Store, TieredStoreOptions } from "./store.js";
+import type { SecurityConfig } from "./security.js";
+import type { GatewayConfig } from "./gateway.js";
+
+/**
+ * Every user-visible string the engine itself writes (as opposed to flow text the consumer
+ * authors). English defaults; override any key through `GuidedServerConfig.strings`.
+ */
+export interface GuidedStrings {
+  /** Shown before the `onUnmatched` node when the user's text is not understood. */
+  unmatched: string;
+  /** Shown above a "did you mean" list when several options matched equally well. */
+  disambiguate: string;
+  /** Shown above a "did you mean" list when the text was only partly understood: the entries
+   *  are guesses, so nothing is run until the user taps one (or the menu choice). */
+  suggest: string;
+  /** Reply to a plain greeting such as "hi" or "good morning", shown above the menu. `{greeting}`
+   *  is replaced by the greeting in kind ("Hi", "Good morning", "Namaste"). */
+  greeting: string;
+  /** Generic apology when a consumer callback throws. No internal error text is ever shown. */
+  actionFailed: string;
+  /** Shown when a turn arrives while the previous one is still being processed. */
+  busy: string;
+  /** Shown when the conversation belongs to a different user. */
+  conversationMismatch: string;
+  /** Label of the built-in "back to the start" choice. */
+  menuLabel: string;
+  /** Shown when an `ask` answer fails with no validator message. */
+  invalidAnswer: string;
+  /** Shown when more files arrive than the `attach` node allows. */
+  tooManyFiles: string;
+  /** Shown when an uploaded file is larger than the `attach` node's `maxSizeMB`. */
+  fileTooLarge: string;
+  /** Heading of every options card the engine renders (the node's own text is a separate
+   *  bubble above it). */
+  optionsLabel: string;
+  /** Shown above a single suggested option when free text matched an entry that would run an
+   *  action: free text never runs an action by itself, so the user is asked to tap to confirm. */
+  confirmQuestion: string;
+}
+
+export interface GuidedServerConfig<TAuthUser = unknown> {
+  flow: GuidedFlow<TAuthUser>;
+  /** Anonymous visitors are allowed: a `null` result means "no user", never an error. */
+  verifyAuth?: VerifyAuth<TAuthUser>;
+  /** Pass a shared `Store` (for example Redis-backed) when running several processes. */
+  store?: Store | TieredStoreOptions;
+  security?: SecurityConfig;
+  gateway?: Pick<GatewayConfig, "rateLimits" | "maxAttachmentRequestBytes">;
+  /** Replaces the built-in keyword matcher. */
+  matchIntent?: IntentMatcher;
+  strings?: Partial<GuidedStrings>;
+  /** Idle expiry of conversation state, refreshed on every turn. Default 1800. */
+  conversationTtlSeconds?: number;
+}

@@ -1,0 +1,723 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { GUIDED_START_VALUE, type ChatEvent, type OptionsBlock } from "@sentix-ai/protocol";
+import type { GuidedFile, GuidedFlow, GuidedStepEventPayload, IntentMatcher, Store } from "@sentix-ai/types";
+import { GUIDED_MENU_VALUE, GUIDED_SKIP_VALUE, GuidedEngine, deriveUserBindingKey, type GuidedTurnInput } from "./engine.js";
+import { createBuiltinMatcher } from "./matcher.js";
+import { resolveGuidedStrings } from "./strings.js";
+
+interface TestUser {
+  id: string;
+}
+
+/** Minimal in-memory `Store` that also records the TTL each `set` used and lets a test expire a key. */
+class TestStore implements Store {
+  readonly data = new Map<string, unknown>();
+  readonly ttls = new Map<string, number | undefined>();
+  async get(key: string): Promise<unknown> {
+    return this.data.get(key);
+  }
+  async set(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
+    this.data.set(key, value);
+    this.ttls.set(key, ttlSeconds);
+  }
+  async incr(key: string): Promise<number> {
+    const next = ((this.data.get(key) as number | undefined) ?? 0) + 1;
+    this.data.set(key, next);
+    return next;
+  }
+  async delete(key: string): Promise<void> {
+    this.data.delete(key);
+  }
+}
+
+/** Counters and hooks the flow below reports into, so tests can see what actually ran. */
+interface Probe {
+  reportRuns: number;
+  boomRuns: number;
+  filesSeen: GuidedFile[][];
+  fieldsSeenByReport: Record<string, unknown>[];
+  gate?: Promise<void>;
+}
+
+function makeFlow(probe: Probe): GuidedFlow<TestUser> {
+  return {
+    start: "start",
+    onUnmatched: "start",
+    authRequired: { text: "Please log in first.", linkLabel: "Log in", linkUrl: "https://example.com/login" },
+    nodes: {
+      start: {
+        kind: "message",
+        text: "How can I help?",
+        options: [
+          { label: "Billing", value: "billing", description: "Invoices and payments", next: "billing", phrases: ["invoice"] },
+          { label: "My account", value: "account", next: "account" },
+          { label: "Send report", value: "report", next: "report" },
+          { label: "Break things", value: "boom", next: "boom" },
+          { label: "Tell us your name", value: "name", next: "ask-name" },
+          { label: "Send photos", value: "photos", next: "photos" },
+          { label: "My orders", value: "orders", next: "orders" },
+        ],
+      },
+      billing: { kind: "end", text: "That is all about billing." },
+      account: {
+        kind: "message",
+        text: "Your account",
+        requiresAuth: true,
+        options: [{ label: "Home", value: "home", next: "start" }],
+      },
+      report: {
+        kind: "action",
+        run: async (ctx) => {
+          probe.reportRuns++;
+          probe.fieldsSeenByReport.push({ ...ctx.fields });
+          if (probe.gate) await probe.gate;
+          return { messages: ["Report sent."] };
+        },
+      },
+      boom: {
+        kind: "action",
+        run: async (ctx) => {
+          probe.boomRuns++;
+          ctx.fields["half"] = "written";
+          throw new Error("secret database password is hunter2");
+        },
+      },
+      "ask-name": {
+        kind: "ask",
+        prompt: "What is your name?",
+        input: { inputType: "text" },
+        save: "name",
+        validate: (value) => (value.length < 3 ? "Please give at least 3 letters." : null),
+        next: "report",
+      },
+      photos: {
+        kind: "attach",
+        prompt: "Send up to 2 photos",
+        accept: "image",
+        maxFiles: 2,
+        maxSizeMB: 1,
+        combine: { maxFiles: 2, format: "webp" },
+        skip: { label: "Skip photos", next: "billing" },
+        onFiles: async (_ctx, files) => {
+          probe.filesSeen.push(files);
+          return { messages: [`Got ${files.length} file(s).`], next: "billing" };
+        },
+      },
+      orders: {
+        kind: "action",
+        requiresAuth: true,
+        run: async () => ({
+          messages: ["Here are your orders."],
+          options: [
+            { label: "Order 1001", value: "o1", next: "billing" },
+            { label: "Order 1002", value: "o2", next: "billing" },
+          ],
+        }),
+      },
+    },
+  };
+}
+
+interface Harness {
+  engine: GuidedEngine<TestUser>;
+  store: TestStore;
+  probe: Probe;
+  steps: GuidedStepEventPayload[];
+  turn: (input: Partial<GuidedTurnInput<TestUser>> & { text?: string }) => Promise<ChatEvent[]>;
+}
+
+function harness(options: { matchIntent?: IntentMatcher; flow?: GuidedFlow<TestUser> } = {}): Harness {
+  const probe: Probe = { reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [] };
+  const store = new TestStore();
+  const steps: GuidedStepEventPayload[] = [];
+  const engine = new GuidedEngine<TestUser>({
+    flow: options.flow ?? makeFlow(probe),
+    store,
+    strings: resolveGuidedStrings(),
+    matchIntent: options.matchIntent ?? createBuiltinMatcher(),
+    conversationTtlSeconds: 1800,
+    onStep: (step) => steps.push(step),
+  });
+  let turnCounter = 0;
+  const turn: Harness["turn"] = async (input) => {
+    const events: ChatEvent[] = [];
+    await engine.handleTurn(
+      { conversationId: "c1", turnId: `t${++turnCounter}`, text: "", ...input },
+      (event) => events.push(event),
+    );
+    return events;
+  };
+  return { engine, store, probe, steps, turn };
+}
+
+/** The first options card in a turn's events, if any. */
+function optionsOf(events: ChatEvent[]): OptionsBlock | undefined {
+  for (const event of events) if (event.type === "ui" && event.block.kind === "options") return event.block as OptionsBlock;
+  return undefined;
+}
+function texts(events: ChatEvent[]): string[] {
+  return events.flatMap((e) => (e.type === "text" ? [e.content] : []));
+}
+function lastStep(h: Harness): GuidedStepEventPayload {
+  return h.steps[h.steps.length - 1];
+}
+
+test("start request shows the start node with descriptions, then done", async () => {
+  const h = harness();
+  const events = await h.turn({ selectionValue: GUIDED_START_VALUE });
+  assert.deepEqual(texts(events), ["How can I help?"]);
+  const block = optionsOf(events);
+  assert.equal(block?.options[0].description, "Invoices and payments");
+  assert.equal(events[events.length - 1].type, "done");
+  assert.equal(lastStep(h).nodeId, "start");
+  assert.equal(lastStep(h).matchedBy, "selection");
+});
+
+test("step 1: a tapped value routes to that option's node", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ selectionValue: "billing", text: "Billing" });
+  assert.deepEqual(texts(events), ["That is all about billing."]);
+  assert.equal(lastStep(h).matchedBy, "selection");
+  assert.equal(lastStep(h).nodeId, "billing");
+});
+
+test("step 2: typing a label (any case) or value routes there", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ text: "  bIlLiNg " });
+  assert.deepEqual(texts(events), ["That is all about billing."]);
+  assert.equal(lastStep(h).matchedBy, "label");
+});
+
+test("a stale selection value falls through to the text steps", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ selectionValue: "gone", text: "Billing" });
+  assert.deepEqual(texts(events), ["That is all about billing."]);
+  assert.equal(lastStep(h).matchedBy, "label");
+});
+
+test("step 3: global commands return to the start and forget fields", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "name" });
+  await h.turn({ text: "Alice" }); // saves name, runs report
+  assert.equal((h.store.data.get("guided:state:c1") as { fields: Record<string, unknown> }).fields["name"], "Alice");
+  const events = await h.turn({ text: "Start over" });
+  assert.deepEqual(texts(events), ["How can I help?"]);
+  assert.equal(lastStep(h).matchedBy, "command");
+  assert.deepEqual((h.store.data.get("guided:state:c1") as { fields: Record<string, unknown> }).fields, {});
+});
+
+test("step 4: a configured phrase routes by intent", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ text: "I have a question about an invoice" });
+  assert.deepEqual(texts(events), ["That is all about billing."]);
+  assert.equal(lastStep(h).matchedBy, "phrase");
+});
+
+test("step 4: a typo routes by fuzzy intent", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ text: "biling" });
+  assert.deepEqual(texts(events), ["That is all about billing."]);
+  assert.equal(lastStep(h).matchedBy, "fuzzy");
+});
+
+test("step 4: from a deeper node, text can still jump to a root entry", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "billing" }); // end node, offers only the menu button
+  const events = await h.turn({ text: "invoice" });
+  assert.deepEqual(texts(events), ["That is all about billing."]);
+  assert.equal(lastStep(h).matchedBy, "phrase");
+});
+
+test("step 5: unmatched text shows the fallback and the menu again", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ text: "what is the weather" });
+  assert.match(texts(events)[0], /couldn't get that/);
+  assert.equal(optionsOf(events)?.options.length, 7);
+  assert.equal(lastStep(h).matchedBy, "none");
+});
+
+test("a first message in a brand-new conversation is interpreted against the start menu", async () => {
+  const h = harness();
+  const events = await h.turn({ text: "billing" });
+  assert.deepEqual(texts(events), ["That is all about billing."]);
+  assert.equal(lastStep(h).matchedBy, "label");
+});
+
+test("a first message nobody understood gets the welcome and menu, with no apology and no guess list", async () => {
+  const h = harness();
+  const events = await h.turn({ text: "hello there, anyone around?" });
+  assert.deepEqual(texts(events), ["How can I help?"], "only the welcome, no 'Sorry, I couldn't get that'");
+  assert.ok(optionsOf(events), "the menu is shown");
+  assert.equal(lastStep(h).matchedBy, "none");
+  assert.equal(lastStep(h).nodeId, "start");
+
+  // A partly understood first message also gets the menu rather than a guess list.
+  const partial = harness();
+  const partialEvents = await partial.turn({ text: "I have a question about my billing history for last year" });
+  assert.ok(!texts(partialEvents).some((t) => /not sure I understood|Sorry/.test(t)));
+
+  // From the second message on, the apology applies as before.
+  const second = await h.turn({ text: "zzzz qqqq" });
+  assert.match(texts(second)[0], /Sorry, I couldn't get that/);
+});
+
+test("greetings: a first-message greeting is answered in kind, then the welcome and menu", async () => {
+  for (const [typed, reply] of [["Hii", "Hi!"], ["hello", "Hello!"], ["Good Morning", "Good morning!"], ["gud evening", "Good evening!"]]) {
+    const h = harness();
+    const events = await h.turn({ text: typed });
+    assert.deepEqual(texts(events), [reply, "How can I help?"], typed);
+    assert.ok(optionsOf(events), "the menu follows");
+    assert.equal(lastStep(h).nodeId, "start");
+  }
+});
+
+test("greetings: mid-conversation a greeting keeps the user's place and reshows their options", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "account", authUser: { id: "u1" } });
+  const events = await h.turn({ text: "hi", authUser: { id: "u1" } });
+  assert.deepEqual(texts(events), ["Hi!"]);
+  assert.ok(optionsOf(events));
+  assert.equal(lastStep(h).nodeId, "account", "no restart");
+});
+
+test("greetings: a real sentence that starts with a greeting is not treated as one", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ text: "hello, I lost my parcel today qqq" });
+  assert.match(texts(events)[0], /Sorry, I couldn't get that/);
+});
+
+test("greetings: a menu entry that claims 'hello' keeps priority, and an ask answer is never a greeting", async () => {
+  const probe: Probe = { reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [] };
+  const flow = makeFlow(probe);
+  flow.nodes["start"] = {
+    kind: "message",
+    text: "Menu",
+    options: [{ label: "Talk to sales", value: "sales", next: "billing", phrases: ["hello"] }],
+  };
+  const h = harness({ flow });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  assert.deepEqual(texts(await h.turn({ text: "hello" })), ["That is all about billing."]);
+
+  const asking = harness();
+  await asking.turn({ selectionValue: GUIDED_START_VALUE });
+  await asking.turn({ selectionValue: "name" });
+  const answered = await asking.turn({ text: "hi" });
+  assert.ok(!texts(answered).includes("Hi!"), "an answer to a question is stored, not greeted");
+});
+
+test("free text never runs an action: it asks for confirmation, and a tap then runs it", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ text: "send reprot" });
+  assert.equal(h.probe.reportRuns, 0);
+  assert.match(texts(events)[0], /Did you mean/);
+  assert.deepEqual(
+    optionsOf(events)?.options.map((o) => o.value),
+    ["report"],
+  );
+  const confirmed = await h.turn({ selectionValue: "report", text: "Send report" });
+  assert.equal(h.probe.reportRuns, 1);
+  assert.deepEqual(texts(confirmed), ["Report sent."]);
+});
+
+test("tying options are offered as a choice instead of guessed", async () => {
+  const probe: Probe = { reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [] };
+  const flow = makeFlow(probe);
+  flow.nodes["start"] = {
+    kind: "message",
+    text: "Menu",
+    options: [
+      { label: "Billing questions", value: "bq", next: "billing" },
+      { label: "Billing address", value: "ba", next: "billing" },
+      { label: "Shipping", value: "sh", next: "billing" },
+    ],
+  };
+  const h = harness({ flow });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ text: "billing" });
+  assert.match(texts(events)[0], /Which one did you mean/);
+  assert.deepEqual(
+    optionsOf(events)?.options.map((o) => o.value),
+    ["bq", "ba", GUIDED_MENU_VALUE],
+    "the shortlist always ends with the way back to the menu",
+  );
+  // The shortlist is what is now on offer, so tapping one of them works on the next turn.
+  const picked = await h.turn({ selectionValue: "ba", text: "Billing address" });
+  assert.deepEqual(texts(picked), ["That is all about billing."]);
+});
+
+test("requiresAuth: an anonymous user gets text and a link button, and the node does not run", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ selectionValue: "account" });
+  assert.deepEqual(texts(events), ["Please log in first."]);
+  const link = events.find((e) => e.type === "ui" && e.block.kind === "link_button");
+  assert.deepEqual(link && link.type === "ui" ? link.block : null, {
+    kind: "link_button",
+    label: "Log in",
+    url: "https://example.com/login",
+  });
+  // The user is not stranded: the menu they were on is shown again, and the node was not entered.
+  assert.equal(optionsOf(events)?.options.length, 7);
+  assert.equal(lastStep(h).nodeId, "start");
+});
+
+test("requiresAuth: a logged-in user gets in; a protected action does not run for anonymous users", async () => {
+  const h = harness();
+  const user = { id: "u1" };
+  await h.turn({ selectionValue: GUIDED_START_VALUE, authUser: user });
+  const inside = await h.turn({ selectionValue: "account", authUser: user });
+  assert.deepEqual(texts(inside), ["Your account"]);
+
+  const anon = harness();
+  await anon.turn({ selectionValue: GUIDED_START_VALUE });
+  const refused = await anon.turn({ selectionValue: "orders" });
+  assert.deepEqual(texts(refused), ["Please log in first."]);
+
+  await h.turn({ selectionValue: "home", authUser: user });
+  const orders = await h.turn({ selectionValue: "orders", authUser: user });
+  assert.deepEqual(texts(orders), ["Here are your orders."]);
+  assert.deepEqual(
+    optionsOf(orders)?.options.map((o) => o.label),
+    ["Order 1001", "Order 1002"],
+  );
+  // Options built at runtime are remembered in the saved state, so tapping one works next turn.
+  const picked = await h.turn({ selectionValue: "o2", authUser: user });
+  assert.deepEqual(texts(picked), ["That is all about billing."]);
+});
+
+test("a partly understood text asks 'did you mean' with the menu choice, and routes nothing by itself", async () => {
+  const probe: Probe = { reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [] };
+  const flow = makeFlow(probe);
+  flow.nodes["start"] = {
+    kind: "message",
+    text: "Menu",
+    options: [
+      { label: "Browse products", value: "products", next: "billing" },
+      { label: "My orders", value: "orders", next: "billing" },
+    ],
+  };
+  const h = harness({ flow });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+
+  const events = await h.turn({ text: "show me your products" });
+  assert.match(texts(events)[0], /not sure I understood/);
+  assert.deepEqual(optionsOf(events)?.options.map((o) => o.value), ["products", GUIDED_MENU_VALUE]);
+  assert.equal(lastStep(h).matchedBy, "fuzzy");
+  assert.equal(lastStep(h).nodeId, "start", "nothing was entered yet");
+
+  // Tapping the guess goes there; the menu choice returns to the start.
+  assert.deepEqual(texts(await h.turn({ selectionValue: "products" })), ["That is all about billing."]);
+  await h.turn({ text: "menu" });
+  await h.turn({ text: "show me your products" });
+  const back = await h.turn({ selectionValue: GUIDED_MENU_VALUE });
+  assert.deepEqual(texts(back), ["Menu"]);
+});
+
+test("a guess is never an action run: tapping it is what runs the action", async () => {
+  const probe: Probe = { reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [] };
+  const flow = makeFlow(probe);
+  flow.nodes["start"] = {
+    kind: "message",
+    text: "Menu",
+    options: [{ label: "Weekly report", value: "report-opt", next: "report" }],
+  };
+  const h = harness({ flow });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ text: "send me the report now" });
+  assert.equal(probe.reportRuns, 0);
+  await h.turn({ selectionValue: "report-opt" });
+  assert.equal(probe.reportRuns, 1);
+});
+
+test("a confident answer from the root menu beats a guess among the current options", async () => {
+  const probe: Probe = { reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [] };
+  const flow = makeFlow(probe);
+  flow.nodes["start"] = {
+    kind: "message",
+    text: "Menu",
+    options: [
+      { label: "Shipping", value: "ship", next: "sub" },
+      { label: "Billing", value: "bill", next: "billing" },
+    ],
+  };
+  flow.nodes["sub"] = {
+    kind: "message",
+    text: "Shipping info",
+    options: [{ label: "Track my parcel today", value: "track", next: "billing" }],
+  };
+  const h = harness({ flow });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "ship" });
+  // "billing" only weakly resembles nothing here but exactly equals a root entry.
+  assert.deepEqual(texts(await h.turn({ text: "billing" })), ["That is all about billing."]);
+});
+
+test("option.set: a runtime-built list tells the next node which item was picked, by tap and by typed label", async () => {
+  const seen: unknown[] = [];
+  const flow: GuidedFlow<TestUser> = {
+    start: "start",
+    onUnmatched: "start",
+    nodes: {
+      start: { kind: "message", text: "Hi", options: [{ label: "My orders", value: "orders", next: "list" }] },
+      list: {
+        kind: "action",
+        targets: ["detail"],
+        run: async () => ({
+          options: [
+            { label: "Order 1001", value: "o1", next: "detail", set: { orderId: "1001" } },
+            { label: "Order 1002", value: "o2", next: "detail", set: { orderId: "1002" } },
+          ],
+        }),
+      },
+      detail: {
+        kind: "action",
+        targets: ["start"],
+        run: async (ctx) => {
+          seen.push(ctx.fields.orderId);
+          return { messages: [`Order ${String(ctx.fields.orderId)} shipped.`] };
+        },
+      },
+    },
+  };
+  const h = harness({ flow });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const list = await h.turn({ selectionValue: "orders" });
+  assert.equal(
+    optionsOf(list)?.options.some((o) => "set" in o),
+    false,
+    "the browser never sees the recorded values",
+  );
+
+  assert.deepEqual(texts(await h.turn({ selectionValue: "o2" })), ["Order 1002 shipped."]);
+
+  // After a result with no options only the menu is offered, so go back to the start first.
+  await h.turn({ text: "menu" });
+  await h.turn({ selectionValue: "orders" });
+  // An exact label typed (any case) is an explicit choice, same as a tap.
+  assert.deepEqual(texts(await h.turn({ text: "order 1001" })).slice(-1), ["Order 1001 shipped."]);
+  assert.deepEqual(seen, ["1002", "1001"]);
+});
+
+test("an action that throws: generic apology, no internal text, state rolled back, menu shown", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ selectionValue: "boom" });
+  const everything = JSON.stringify(events);
+  assert.equal(h.probe.boomRuns, 1);
+  assert.ok(!everything.includes("hunter2"));
+  assert.ok(!everything.includes("secret"));
+  assert.match(texts(events)[0], /something went wrong/);
+  assert.equal(optionsOf(events)?.options.length, 7);
+  assert.equal(events[events.length - 1].type, "done");
+  assert.deepEqual((h.store.data.get("guided:state:c1") as { fields: Record<string, unknown> }).fields, {});
+  assert.equal(lastStep(h).nodeId, "start");
+});
+
+test("ask: an invalid answer re-asks with the validator's text; a valid one is saved and moves on", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const asked = await h.turn({ selectionValue: "name" });
+  const input = asked.find((e) => e.type === "ui" && e.block.kind === "text_input");
+  assert.ok(input);
+
+  const rejected = await h.turn({ text: "Al" });
+  assert.deepEqual(texts(rejected), ["Please give at least 3 letters."]);
+  assert.ok(rejected.some((e) => e.type === "ui" && e.block.kind === "text_input"));
+  assert.equal(h.probe.reportRuns, 0);
+
+  const accepted = await h.turn({ text: "Alice" });
+  assert.deepEqual(texts(accepted), ["Report sent."]);
+  assert.equal(h.probe.fieldsSeenByReport[0]["name"], "Alice");
+});
+
+test("attach: the request carries limits and combine; files reach onFiles; limits are enforced", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const asked = await h.turn({ selectionValue: "photos" });
+  const request = asked.find((e) => e.type === "ui" && e.block.kind === "attachment_request");
+  assert.ok(request && request.type === "ui");
+  assert.deepEqual(request.block, {
+    kind: "attachment_request",
+    label: "Send up to 2 photos",
+    accept: "image",
+    multiple: true,
+    maxFiles: 2,
+    maxSizeMB: 1,
+    combine: { maxFiles: 2, format: "webp" },
+  });
+  assert.deepEqual(
+    optionsOf(asked)?.options.map((o) => o.value),
+    [GUIDED_SKIP_VALUE],
+  );
+
+  const file = (size: number): GuidedFile => ({ filename: "a.webp", mimeType: "image/webp", size, data: new Uint8Array(1) });
+  const tooMany = await h.turn({ files: [file(10), file(10), file(10)] });
+  assert.match(texts(tooMany)[0], /more files/);
+  const tooBig = await h.turn({ files: [file(2 * 1024 * 1024)] });
+  assert.match(texts(tooBig)[0], /too large/);
+  assert.equal(h.probe.filesSeen.length, 0);
+
+  const ok = await h.turn({ files: [file(1000)] });
+  assert.equal(h.probe.filesSeen.length, 1);
+  assert.deepEqual(texts(ok), ["Got 1 file(s).", "That is all about billing."]);
+});
+
+test("attach: typing instead of uploading asks for the file again; skip continues", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "photos" });
+  const typed = await h.turn({ text: "hello" });
+  assert.ok(typed.some((e) => e.type === "ui" && e.block.kind === "attachment_request"));
+  const skipped = await h.turn({ selectionValue: GUIDED_SKIP_VALUE, text: "Skip photos" });
+  assert.deepEqual(texts(skipped), ["That is all about billing."]);
+});
+
+test("binding: a conversation bound to one user refuses another user and anonymous callers", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE, authUser: { id: "alice" } });
+  const other = await h.turn({ text: "billing", authUser: { id: "bob" } });
+  assert.equal(other[0].type, "error");
+  assert.equal(other[0].type === "error" && other[0].error.category, "authz");
+  assert.equal(other[other.length - 1].type, "done");
+  const anonymous = await h.turn({ text: "billing" });
+  assert.equal(anonymous[0].type, "error");
+  // The rightful user is unaffected, and nothing leaked into the refused turns.
+  const rightful = await h.turn({ text: "billing", authUser: { id: "alice" } });
+  assert.deepEqual(texts(rightful), ["That is all about billing."]);
+});
+
+test("binding: an anonymous conversation that logs in becomes bound to that user", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ text: "billing", authUser: { id: "alice" } });
+  const other = await h.turn({ text: "billing", authUser: { id: "bob" } });
+  assert.equal(other[0].type, "error");
+});
+
+test("expiry: state is saved with the idle TTL, and an expired conversation starts fresh", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  assert.equal(h.store.ttls.get("guided:state:c1"), 1800);
+  h.store.data.delete("guided:state:c1"); // what the Store does when the TTL runs out
+  const events = await h.turn({ text: "billing" });
+  assert.deepEqual(texts(events), ["That is all about billing."]);
+});
+
+test("a saved state pointing at a node the flow no longer has starts the conversation over", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  (h.store.data.get("guided:state:c1") as { nodeId: string }).nodeId = "deleted-in-a-deploy";
+  const events = await h.turn({ text: "billing" });
+  assert.deepEqual(texts(events), ["That is all about billing."]);
+});
+
+test("concurrent turns: the second is refused as retryable; the lock is released afterwards", async () => {
+  const h = harness();
+  let release!: () => void;
+  h.probe.gate = new Promise<void>((resolve) => (release = resolve));
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+
+  const first = h.turn({ selectionValue: "report" }); // blocks inside the action
+  await new Promise((resolve) => setImmediate(resolve));
+  const second = await h.turn({ selectionValue: "billing" });
+  assert.equal(second[0].type, "error");
+  assert.equal(second[0].type === "error" && second[0].error.retryable, true);
+  assert.equal(second[second.length - 1].type, "done");
+
+  release();
+  const firstEvents = await first;
+  assert.deepEqual(texts(firstEvents), ["Report sent."]);
+
+  const third = await h.turn({ text: "menu" });
+  assert.deepEqual(texts(third), ["How can I help?"]);
+});
+
+test("concurrent turns across processes: a lock held in the Store refuses the turn", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  h.store.data.set("guided:lock:c1", 1); // another process holds it
+  const events = await h.turn({ text: "billing" });
+  assert.equal(events[0].type, "error");
+  h.store.data.delete("guided:lock:c1");
+});
+
+test("matchIntent can be replaced, and a matcher that throws counts as no match", async () => {
+  const always: IntentMatcher = (_text, list) => ({ value: list[0].value, confidence: 1, method: "fuzzy" });
+  const replaced = harness({ matchIntent: always });
+  await replaced.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await replaced.turn({ text: "anything at all" });
+  assert.deepEqual(texts(events), ["That is all about billing."]);
+  assert.equal(lastStep(replaced).matchedBy, "fuzzy");
+
+  const broken = harness({
+    matchIntent: () => {
+      throw new Error("matcher down");
+    },
+  });
+  await broken.turn({ selectionValue: GUIDED_START_VALUE });
+  const fallback = await broken.turn({ text: "anything at all" });
+  assert.match(texts(fallback)[0], /couldn't get that/);
+  assert.equal(lastStep(broken).matchedBy, "none");
+});
+
+test("every turn ends with exactly one done event", async () => {
+  const h = harness();
+  for (const input of [{ selectionValue: GUIDED_START_VALUE }, { text: "billing" }, { text: "zzz" }, { selectionValue: "boom" }]) {
+    const events = await h.turn(input);
+    assert.equal(events.filter((e) => e.type === "done").length, 1);
+    assert.equal(events[events.length - 1].type, "done");
+  }
+});
+
+test("the built-in menu value is reserved and returns to the start", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "billing" });
+  const events = await h.turn({ selectionValue: GUIDED_MENU_VALUE });
+  assert.deepEqual(texts(events), ["How can I help?"]);
+});
+
+test("a client that already disconnected: the action is not started and the conversation stays put", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const gone = new AbortController();
+  gone.abort();
+  const events = await h.turn({ selectionValue: "report", signal: gone.signal });
+  assert.equal(h.probe.reportRuns, 0);
+  assert.deepEqual(texts(events), []); // nobody is listening, so no apology either
+  assert.equal(events[events.length - 1].type, "done");
+  assert.equal(lastStep(h).nodeId, "start");
+
+  // After reconnecting, the same tap works.
+  const retried = await h.turn({ selectionValue: "report" });
+  assert.equal(h.probe.reportRuns, 1);
+  assert.deepEqual(texts(retried), ["Report sent."]);
+});
+
+test("a disconnect does not stop plain navigation, only the start of consumer code", async () => {
+  const h = harness();
+  const gone = new AbortController();
+  gone.abort();
+  const events = await h.turn({ selectionValue: GUIDED_START_VALUE, signal: gone.signal });
+  assert.deepEqual(texts(events), ["How can I help?"]);
+});
+
+test("deriveUserBindingKey: uses an id when present, otherwise a stable hash", () => {
+  assert.equal(deriveUserBindingKey({ id: "u1", seen: 1 }), "id:u1");
+  assert.equal(deriveUserBindingKey({ id: "u1", seen: 2 }), "id:u1");
+  assert.equal(deriveUserBindingKey(undefined), null);
+  assert.equal(deriveUserBindingKey({ a: 1, b: 2 }), deriveUserBindingKey({ b: 2, a: 1 }));
+  assert.notEqual(deriveUserBindingKey({ a: 1 }), deriveUserBindingKey({ a: 2 }));
+});

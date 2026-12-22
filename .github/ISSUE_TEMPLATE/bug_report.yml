@@ -1,0 +1,39 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problem? Do not post it here. Use the private "Report a vulnerability" form on the Security tab.
+  - type: input
+    id: version
+    attributes:
+      label: sentix-ai version
+      placeholder: "0.0.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      options: [Backend (createChatbotServer), Guided mode (createGuidedServer), Widget, WhatsApp channel, Standalone Docker template, Docs, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: A minimal config or snippet is best. Remove any API keys and personal data.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Node.js version and browser (if the widget)

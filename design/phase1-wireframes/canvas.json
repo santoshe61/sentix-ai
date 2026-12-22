@@ -1,0 +1,26 @@
+{
+  "artboards": [
+    { "file": "Launcher.dc.html", "x": 0, "y": 0, "w": 380, "h": 380, "title": "1 · Launcher" },
+    { "file": "Main.dc.html", "x": 460, "y": 0, "w": 460, "h": 760, "title": "2-4 · Open window (floating)" },
+    { "file": "Fullscreen.dc.html", "x": 1000, "y": 0, "w": 1040, "h": 700, "title": "5 · Fullscreen overlay" },
+    { "file": "Embedded.dc.html", "x": 0, "y": 880, "w": 1040, "h": 700, "title": "6 · Embedded mode" },
+    { "file": "HumanHandoff.dc.html", "x": 1120, "y": 880, "w": 460, "h": 600, "title": "7 · Human handoff" },
+    { "file": "Rating.dc.html", "x": 1660, "y": 880, "w": 460, "h": 520, "title": "8 · Rating & feedback" },
+    { "file": "ErrorState.dc.html", "x": 0, "y": 1700, "w": 460, "h": 460, "title": "9 · Error state" },
+    { "file": "EmptyGreeting.dc.html", "x": 540, "y": 1700, "w": 460, "h": 600, "title": "10 · Empty / greeting" },
+    { "file": "Attachments.dc.html", "x": 1080, "y": 1700, "w": 460, "h": 700, "title": "11 · Attachments" }
+  ],
+  "annotations": [
+    { "id": "overview", "x": 0, "y": -220, "w": 500, "text": "AI Chat Widget — Phase 1 Wireframes\nStructure & flow for the states in the design doc before the protocol locks. Static state mockups, not a clickable prototype." },
+    { "id": "note-launcher", "x": 0, "y": -90, "w": 340, "text": "1 · Launcher — idle, closed\nopenWindow() / closeWindow() / toggleWindow()\nPosition via appearance.position" },
+    { "id": "note-main", "x": 460, "y": -90, "w": 420, "text": "2-4 · Open chat window (floating)\nHeader = setAgentIdentity. Status row = setAgentState (open label, not a fixed enum). Text-input & option blocks = schema-driven ui events. Bottom shows lockInputOnceUserResponded: composer + the just-answered option both lock until the agent's next turn." },
+    { "id": "note-fullscreen", "x": 1000, "y": -90, "w": 420, "text": "5 · Fullscreen overlay\nenterFullscreen() — layers over floating OR embedded mode, not a mode value of its own. Content reflows wider, doesn't just stretch the floating window." },
+    { "id": "note-embedded", "x": 0, "y": 790, "w": 420, "text": "6 · Embedded mode\nmount(selector) — inlined into the host page's own layout. No launcher, no open/close chrome (fullscreen entry still available)." },
+    { "id": "note-handoff", "x": 1120, "y": 790, "w": 420, "text": "7 · Human handoff moment\nsetAgentIdentity({type:\"human\"}) mid-conversation + a system notice (ccToBackend: null — never sent to the backend)." },
+    { "id": "note-rating", "x": 1660, "y": 790, "w": 420, "text": "8 · Rating & feedback\n1-5 star + optional feedback, shown once on endConversation() regardless of which of the 3 trigger sources ended the chat." },
+    { "id": "note-error", "x": 0, "y": 1610, "w": 420, "text": "9 · Error state\nInline in the message list, distinct styling — from an ErrorEvent. Shown at both connection level and per-message level." },
+    { "id": "note-empty", "x": 540, "y": 1610, "w": 420, "text": "10 · Initial greeting / empty state\nFirst open, before any messages. Suggested quick-replies are a common pattern, not yet in the config spec — flag if you want them added." },
+    { "id": "note-attachments", "x": 1080, "y": 1610, "w": 420, "text": "11 · Attachments (added after Phase 0's Attachments section)\nModel-initiated attachment_request block (accept/multiple constraints) → sent attachment with client-side image optimization noted inline → agent-returned download_artifact card, Google-Drive-style. Composer's paperclip is the always-available user-initiated path." }
+  ],
+  "launch": { "view": "canvas" }
+}

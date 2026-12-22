@@ -1,0 +1,96 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    a { color: oklch(58% 0.19 280); }
+    a:hover { color: oklch(50% 0.19 280); }
+  </style>
+</helmet>
+
+<div style="width: 1040px; height: 700px; background: oklch(98% 0.005 75); display: flex; flex-direction: column; overflow: hidden;">
+
+  <!-- host site nav -->
+  <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 20px; padding: 16px 36px; border-bottom: 1px solid oklch(90% 0.008 75); background: oklch(99% 0.003 75);">
+    <div style="width: 94px; height: 12px; border-radius: 3px; background: oklch(30% 0.02 75);"></div>
+    <div style="flex: 1; display: flex; gap: 22px;">
+      <div style="width: 46px; height: 9px; border-radius: 3px; background: oklch(85% 0.01 75);"></div>
+      <div style="width: 46px; height: 9px; border-radius: 3px; background: oklch(85% 0.01 75);"></div>
+      <div style="width: 46px; height: 9px; border-radius: 3px; background: oklch(85% 0.01 75);"></div>
+    </div>
+    <div style="width: 30px; height: 30px; border-radius: 50%; background: oklch(88% 0.008 75);"></div>
+  </div>
+
+  <!-- page body: content column + embedded widget column -->
+  <div style="flex: 1 1 auto; overflow: hidden; display: flex; gap: 28px; padding: 28px 36px;">
+
+    <!-- fake page content -->
+    <div style="flex: 1 1 auto; min-width: 0;">
+      <div style="width: 62%; height: 20px; border-radius: 5px; background: oklch(88% 0.009 75); margin-bottom: 16px;"></div>
+      <div style="width: 100%; height: 12px; border-radius: 4px; background: oklch(92% 0.008 75); margin-bottom: 9px;"></div>
+      <div style="width: 94%; height: 12px; border-radius: 4px; background: oklch(92% 0.008 75); margin-bottom: 9px;"></div>
+      <div style="width: 88%; height: 12px; border-radius: 4px; background: oklch(92% 0.008 75); margin-bottom: 24px;"></div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px;">
+        <div style="height: 120px; border-radius: 12px; background: oklch(93% 0.008 75);"></div>
+        <div style="height: 120px; border-radius: 12px; background: oklch(93% 0.008 75);"></div>
+      </div>
+      <div style="width: 100%; height: 12px; border-radius: 4px; background: oklch(92% 0.008 75); margin-top: 24px; margin-bottom: 9px;"></div>
+      <div style="width: 80%; height: 12px; border-radius: 4px; background: oklch(92% 0.008 75);"></div>
+    </div>
+
+    <!-- embedded widget: inline in page layout, no launcher / no window chrome -->
+    <div style="flex: 0 0 360px; display: flex; flex-direction: column; border: 1px solid oklch(89% 0.009 75); border-radius: 14px; overflow: hidden; background: oklch(99% 0.003 75);">
+
+      <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid oklch(90% 0.008 75);">
+        <div style="width: 34px; height: 34px; border-radius: 50%; background: oklch(93% 0.035 280); border: 1px solid oklch(82% 0.06 280); display: flex; align-items: center; justify-content: center; flex: 0 0 auto;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="oklch(58% 0.19 280)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8A2.5 2.5 0 0 1 17.5 16H9l-4.2 3.4a.5.5 0 0 1-.8-.4V16A2.5 2.5 0 0 1 4 13.5v-8Z"/>
+          </svg>
+        </div>
+        <div style="flex: 1 1 auto;">
+          <div style="font-size: 13.5px; font-weight: 700; color: oklch(23% 0.016 75);">Aria</div>
+          <div style="font-size: 11.5px; color: oklch(55% 0.02 75); margin-top: 1px;">Product help, right here</div>
+        </div>
+        <div style="width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center;" title="Enter fullscreen">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="oklch(55% 0.02 75)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+        </div>
+      </div>
+
+      <div style="flex: 1 1 auto; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; padding: 14px; background: oklch(97.5% 0.006 75);">
+        <div style="display: flex; align-items: flex-end; gap: 8px;">
+          <div style="width: 24px; height: 24px; border-radius: 50%; background: oklch(93% 0.035 280); flex: 0 0 auto;"></div>
+          <div style="max-width: 80%; background: oklch(94% 0.007 75); color: oklch(23% 0.016 75); font-size: 13px; line-height: 1.45; padding: 9px 12px; border-radius: 13px 13px 13px 4px;">
+            Hi, need help finding anything on this page?
+          </div>
+        </div>
+        <div style="display: flex; justify-content: flex-end;">
+          <div style="max-width: 80%; background: oklch(58% 0.19 280); color: oklch(99% 0.006 280); font-size: 13px; line-height: 1.45; padding: 9px 12px; border-radius: 13px 13px 4px 13px;">
+            Yes &mdash; where's pricing?
+          </div>
+        </div>
+      </div>
+
+      <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 11px 14px; border-top: 1px solid oklch(90% 0.008 75);">
+        <div style="flex: 1; display: flex; align-items: center; background: oklch(94.5% 0.006 75); border-radius: 18px; padding: 8px 14px;">
+          <span style="font-size: 12.5px; color: oklch(68% 0.015 75);">Type your message&hellip;</span>
+        </div>
+        <div style="width: 32px; height: 32px; border-radius: 50%; background: oklch(88% 0.008 75); display: flex; align-items: center; justify-content: center; flex: 0 0 auto;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="oklch(65% 0.015 75)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+</div>
+</x-dc>
+</body>
+</html>

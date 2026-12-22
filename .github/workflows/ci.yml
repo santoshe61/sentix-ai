@@ -1,0 +1,29 @@
+# Continuous integration: every push and pull request must build, typecheck, pass all tests, and
+# produce a self-contained npm tarball (`release:verify` installs it into an empty project).
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+# Read-only is enough — this workflow never writes to the repo or to npm.
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # package.json "engines": >=22.5.0 (node:sqlite is the default Store/StorageAdaptor).
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+      # Packs apps/api, installs the tarball into a clean project, imports every entry point.
+      - run: npm run release:verify

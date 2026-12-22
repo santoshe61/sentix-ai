@@ -1,0 +1,833 @@
+import { GUIDED_START_VALUE, type ChatError, type ChatEvent, type UiBlock } from "@sentix-ai/protocol";
+import type {
+  ActionNode,
+  ActionResult,
+  AskNode,
+  AttachNode,
+  EndNode,
+  GuidedContext,
+  GuidedFile,
+  GuidedFlow,
+  GuidedNode,
+  GuidedOption,
+  GuidedStepEventPayload,
+  GuidedStrings,
+  IntentCandidate,
+  IntentMatcher,
+  MessageNode,
+  Store,
+} from "@sentix-ai/types";
+import { authzError, internalError } from "../errors/chat-error.js";
+import { deriveUserBindingKey } from "../auth/user-binding.js";
+import { normalizeText } from "./matcher.js";
+import { detectGreeting } from "./greetings.js";
+
+/**
+ * The guided-mode conversation engine: given one user turn and the conversation's saved state,
+ * it decides which node of the flow to show next, runs consumer callbacks where the flow says
+ * so, and emits the resulting protocol events. No language model is involved anywhere.
+ *
+ * The engine is transport-agnostic on purpose. It takes already-verified input
+ * (`GuidedTurnInput`) and writes plain `ChatEvent`s through a callback; the HTTP entry point
+ * (`createGuidedServer`) owns request parsing, authentication, sequencing and streaming.
+ *
+ * Interpretation order for one turn (see the guided-mode design doc section 4):
+ *  1. a tapped option's machine value (`selection`),
+ *  2. text equal to an offered option's label or value (case-insensitive),
+ *  3. a global command ("menu", "start over", "back", ...),
+ *  4. intent matching on the current options, then on the root menu,
+ *  5. otherwise the flow's `onUnmatched` node.
+ * Free text never runs an action by itself: a text match (steps 4) that would land on an action
+ * node is turned into a "did you mean" confirmation the user must tap.
+ */
+
+/** How the user's input was interpreted; reported through `GuidedEngineOptions.onStep`. For an
+ *  `ask` answer or an uploaded file the engine reports `"label"` and `"selection"`
+ *  respectively (the user explicitly supplied the input), and `"none"` when the input was
+ *  rejected and the question asked again. */
+export type GuidedMatchedBy = GuidedStepEventPayload["matchedBy"];
+
+/** Reserved option value of the built-in "back to the main menu" choice. */
+export const GUIDED_MENU_VALUE = "__menu__";
+/** Reserved option value of an `attach` node's skip choice. */
+export const GUIDED_SKIP_VALUE = "__skip__";
+
+/** Typed phrases that always mean "go back to the start" (compared after normalisation). */
+const GLOBAL_COMMANDS = new Set(["menu", "main menu", "start over", "startover", "restart", "back", "home"]);
+
+/** Safety valve against flows that loop through nodes without ever waiting for the user (for
+ *  example an action whose result always points at another action). */
+const MAX_NODE_HOPS = 12;
+
+/** The saved shape version; bump when `ConversationState` changes incompatibly. A stored value
+ *  with another version is treated as "no conversation yet" rather than guessed at. */
+const STATE_VERSION = 1;
+
+/**
+ * One option the user could pick right now, as saved in the conversation state. Saved with its
+ * target (`next`) because runtime-built options (from actions or functions) cannot be rebuilt
+ * from the flow definition on the next turn.
+ */
+interface OfferedOption {
+  label: string;
+  value: string;
+  next: string;
+  description?: string;
+  phrases?: string[];
+  /** Values merged into the conversation's fields when this option is chosen. */
+  set?: Record<string, unknown>;
+}
+
+/**
+ * Everything the engine remembers about one conversation between turns. Stored in the `Store`
+ * as JSON-compatible data so any shared `Store` (for example Redis-backed) works across several
+ * server processes.
+ */
+interface ConversationState {
+  v: number;
+  /** The node the user is currently on. */
+  nodeId: string;
+  /** What the user may tap or type right now. */
+  offered: OfferedOption[];
+  /** Answers and values collected so far (`ask` answers, `ActionResult.set`). Must be
+   *  JSON-compatible. */
+  fields: Record<string, unknown>;
+  /** Milliseconds since the epoch of the last turn. */
+  lastActivity: number;
+  /** Binding key of the verified user this conversation belongs to, or `null` while anonymous. */
+  boundUser: string | null;
+}
+
+/** Tunables and collaborators of a `GuidedEngine`. */
+export interface GuidedEngineOptions<TAuthUser> {
+  flow: GuidedFlow<TAuthUser>;
+  store: Store;
+  strings: GuidedStrings;
+  matchIntent: IntentMatcher;
+  /** Idle expiry of the saved state, refreshed on every turn. */
+  conversationTtlSeconds: number;
+  /** Prefix of every `Store` key the engine writes. Default `"guided:"`. */
+  keyPrefix?: string;
+  /** How long a per-conversation turn lock lives if the process dies mid-turn. Default 30. */
+  lockTtlSeconds?: number;
+  /** Called once per finished turn; `createGuidedServer` forwards it as the `guidedStep` event. */
+  onStep?: (step: GuidedStepEventPayload) => void;
+  /** Clock override for tests. */
+  now?: () => number;
+}
+
+/** What the engine needs to know about one incoming turn. All of it already verified. */
+export interface GuidedTurnInput<TAuthUser> {
+  conversationId: string;
+  turnId: string;
+  /** The message text (an option's label when the user tapped one). May be empty. */
+  text: string;
+  /** `message.selection.value` when the user tapped an option. */
+  selectionValue?: string;
+  /** The verified user, or undefined for an anonymous visitor. */
+  authUser?: TAuthUser;
+  locale?: string;
+  /** Files delivered with this turn, already checked for size and real content type. */
+  files?: GuidedFile[];
+  /**
+   * Aborted when the client has gone away. The engine then finishes without starting anything
+   * new that has side effects: an `action` or file handler that has not started yet is skipped
+   * and the conversation is left where it was, so the user can simply tap again after
+   * reconnecting. Code that already started is never interrupted.
+   */
+  signal?: AbortSignal;
+}
+
+/** Thrown inside a turn when the client is gone before consumer code was about to run. */
+class TurnCancelledError extends Error {
+  constructor() {
+    super("guided turn cancelled: client disconnected");
+    this.name = "TurnCancelledError";
+  }
+}
+
+/** Mutable bookkeeping for the one turn being processed. */
+interface TurnRun<TAuthUser> {
+  input: GuidedTurnInput<TAuthUser>;
+  emit: (event: ChatEvent) => void;
+  /** Working copy of the conversation state; saved at the end of a successful turn. */
+  state: ConversationState;
+  matchedBy: GuidedMatchedBy;
+  /** True for the first message of a brand-new conversation (nothing was shown to the user yet). */
+  firstMessage: boolean;
+  /** Nodes entered so far this turn, bounded by `MAX_NODE_HOPS`. */
+  hops: number;
+}
+
+/** Result of intent matching, already mapped back to offered options. */
+interface IntentHit {
+  option: OfferedOption;
+  method: "phrase" | "fuzzy";
+  /** The matcher's own confidence (0-1), used to pick between two tentative answers. */
+  confidence: number;
+  /** Present when several options tied, or for a tentative answer; the user is asked to choose. */
+  alternatives?: OfferedOption[];
+  /** Only a best guess: never followed automatically, the user is asked "did you mean". */
+  tentative?: boolean;
+}
+
+// `deriveUserBindingKey` moved to `../auth/user-binding.ts` so the LLM server binds users the same
+// way; re-exported here so existing imports keep working.
+export { deriveUserBindingKey };
+
+/** Strict check of a stored value; anything unexpected means "treat as a new conversation". */
+function parseState(value: unknown, hasNode: (id: string) => boolean): ConversationState | null {
+  if (typeof value !== "object" || value === null) return null;
+  const v = value as Record<string, unknown>;
+  if (v.v !== STATE_VERSION || typeof v.nodeId !== "string") return null;
+  // The flow may have changed since the state was saved (a deploy removed a node): start over
+  // instead of walking into a node that no longer exists.
+  if (!hasNode(v.nodeId)) return null;
+  if (typeof v.lastActivity !== "number") return null;
+  if (v.boundUser !== null && typeof v.boundUser !== "string") return null;
+  if (typeof v.fields !== "object" || v.fields === null || Array.isArray(v.fields)) return null;
+  if (!Array.isArray(v.offered)) return null;
+  for (const entry of v.offered) {
+    if (typeof entry !== "object" || entry === null) return null;
+    const o = entry as Record<string, unknown>;
+    if (typeof o.label !== "string" || typeof o.value !== "string" || typeof o.next !== "string") return null;
+  }
+  // structuredClone: the default in-memory Store hands back its own object, and this turn
+  // mutates the state, so work on a private copy (also what makes "restore on failure" safe).
+  return structuredClone(v) as unknown as ConversationState;
+}
+
+/**
+ * The engine itself. One instance serves every conversation of a server; all per-conversation
+ * data lives in the `Store`, never on the instance, so several processes can serve the same
+ * conversation (one turn at a time, see `handleTurn`).
+ */
+export class GuidedEngine<TAuthUser = unknown> {
+  private readonly flow: GuidedFlow<TAuthUser>;
+  private readonly store: Store;
+  private readonly strings: GuidedStrings;
+  private readonly matchIntent: IntentMatcher;
+  private readonly ttl: number;
+  private readonly keyPrefix: string;
+  private readonly lockTtl: number;
+  private readonly onStep?: GuidedEngineOptions<TAuthUser>["onStep"];
+  private readonly now: () => number;
+  /** Conversations with a turn in progress in *this* process. The `Store` lock covers other
+   *  processes; this synchronous set closes the gap between two turns arriving in the same
+   *  process before the asynchronous store lock is taken. */
+  private readonly inFlight = new Set<string>();
+
+  /**
+   * @param options Flow, store, strings, matcher and tunables.
+   */
+  constructor(options: GuidedEngineOptions<TAuthUser>) {
+    this.flow = options.flow;
+    this.store = options.store;
+    this.strings = options.strings;
+    this.matchIntent = options.matchIntent;
+    this.ttl = options.conversationTtlSeconds;
+    this.keyPrefix = options.keyPrefix ?? "guided:";
+    this.lockTtl = options.lockTtlSeconds ?? 30;
+    this.onStep = options.onStep;
+    this.now = options.now ?? Date.now;
+  }
+
+  /**
+   * Processes one turn from start to finish: takes the conversation's turn lock, loads and
+   * checks its state, interprets the input, renders the answer, saves the state and emits
+   * `done`. Never throws: every failure becomes an `error` event followed by `done`, with no
+   * internal error text exposed to the user.
+   *
+   * Only one turn per conversation runs at a time. A second turn arriving while one is in
+   * progress is refused immediately with a retryable error rather than queued, which keeps the
+   * implementation simple and never ties up a server process waiting.
+   *
+   * @param input The verified turn.
+   * @param emit Receives every protocol event in order, ending with `done`.
+   */
+  async handleTurn(input: GuidedTurnInput<TAuthUser>, emit: (event: ChatEvent) => void): Promise<void> {
+    const conversationId = input.conversationId;
+    const finish = (): void => emit({ type: "done", turnId: input.turnId });
+
+    // Cheap, synchronous, same-process check first.
+    if (this.inFlight.has(conversationId)) {
+      emit({ type: "error", error: this.busyError() });
+      finish();
+      return;
+    }
+    this.inFlight.add(conversationId);
+
+    const lockKey = `${this.keyPrefix}lock:${conversationId}`;
+    let lockHeld = false;
+    try {
+      // Cross-process lock: `incr` returns 1 only for the first caller inside the window.
+      lockHeld = (await this.store.incr(lockKey, this.lockTtl)) === 1;
+      if (!lockHeld) {
+        emit({ type: "error", error: this.busyError() });
+        finish();
+        return;
+      }
+      await this.runTurn(input, emit);
+    } catch {
+      // Anything unexpected (store down, ...). The user never sees the raw error text.
+      emit({
+        type: "error",
+        error: internalError("guided_internal", this.strings.actionFailed).chatError,
+      });
+    } finally {
+      this.inFlight.delete(conversationId);
+      if (lockHeld) {
+        try {
+          await this.store.delete(lockKey);
+        } catch {
+          // The lock expires by itself after `lockTtl` seconds.
+        }
+      }
+    }
+    // `done` is emitted exactly once: here for the normal and the caught-error paths. The early
+    // busy returns above emit their own.
+    finish();
+  }
+
+  /**
+   * Which verified user a conversation is bound to, for callers outside a turn (stream resume
+   * needs to apply the same ownership rule as a turn does).
+   *
+   * @param conversationId The conversation to look up.
+   * @returns The binding key, or `null` when the conversation is anonymous or does not exist
+   *   (any more).
+   */
+  async getBoundUser(conversationId: string): Promise<string | null> {
+    const stored = parseState(await this.store.get(`${this.keyPrefix}state:${conversationId}`), (id) =>
+      Object.prototype.hasOwnProperty.call(this.flow.nodes, id),
+    );
+    return stored?.boundUser ?? null;
+  }
+
+  /** The turn proper, running under the lock. May throw; `handleTurn` catches. */
+  private async runTurn(input: GuidedTurnInput<TAuthUser>, emit: (event: ChatEvent) => void): Promise<void> {
+    const stateKey = `${this.keyPrefix}state:${input.conversationId}`;
+    const stored = parseState(await this.store.get(stateKey), (id) => Object.prototype.hasOwnProperty.call(this.flow.nodes, id));
+    const userKey = deriveUserBindingKey(input.authUser);
+
+    // Binding (fixes S4 for guided mode): a conversation that belongs to a verified user may only
+    // be continued by that same user. An anonymous request for a bound conversation is refused
+    // too, so knowing a conversation id is never enough to read or continue someone's chat.
+    if (stored && stored.boundUser !== null && stored.boundUser !== userKey) {
+      emit({ type: "error", error: authzError("guided_conversation_mismatch", this.strings.conversationMismatch).chatError });
+      return;
+    }
+
+    const isNew = stored === null;
+    const before: ConversationState | null = stored ? structuredClone(stored) : null;
+    const state: ConversationState =
+      stored ?? { v: STATE_VERSION, nodeId: this.flow.start, offered: [], fields: {}, lastActivity: this.now(), boundUser: userKey };
+    // An anonymous conversation that logs in becomes bound to that user from now on.
+    if (state.boundUser === null && userKey !== null) state.boundUser = userKey;
+
+    const run: TurnRun<TAuthUser> = { input, emit, state, matchedBy: "none", firstMessage: isNew, hops: 0 };
+
+    try {
+      await this.interpret(run, isNew);
+    } catch (caught) {
+      run.matchedBy = "none";
+      // Throw away every change this turn made, whatever the reason.
+      this.restoreAfterFailure(run, before, userKey);
+      if (!(caught instanceof TurnCancelledError)) {
+        // A consumer callback (or a malformed runtime option list) failed: apologise
+        // generically and show the menu the user was on. (A cancelled turn says nothing: there
+        // is nobody listening any more.)
+        run.emit({ type: "text", content: this.strings.actionFailed });
+        await this.reshowSafely(run);
+      }
+    }
+
+    state.lastActivity = this.now();
+    await this.store.set(stateKey, state, this.ttl);
+    try {
+      this.onStep?.({ conversationId: input.conversationId, turnId: input.turnId, nodeId: run.state.nodeId, matchedBy: run.matchedBy });
+    } catch {
+      // A throwing observer must never fail a turn that already succeeded and was saved.
+    }
+  }
+
+  /** Puts the working state back to what it was before this turn (or a fresh start). */
+  private restoreAfterFailure(run: TurnRun<TAuthUser>, before: ConversationState | null, userKey: string | null): void {
+    const base: ConversationState =
+      before ?? { v: STATE_VERSION, nodeId: this.flow.start, offered: [], fields: {}, lastActivity: this.now(), boundUser: userKey };
+    if (base.boundUser === null && userKey !== null) base.boundUser = userKey;
+    // Mutate in place: `run.state` is the object `runTurn` saves.
+    Object.assign(run.state, base);
+  }
+
+  /** Re-shows the current menu after a failure; if even that fails, offers the plain menu. */
+  private async reshowSafely(run: TurnRun<TAuthUser>): Promise<void> {
+    try {
+      await this.reshow(run);
+    } catch {
+      run.state.nodeId = this.flow.start;
+      run.state.offered = [this.menuOption()];
+      this.emitOptions(run, run.state.offered);
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Interpretation
+  // ---------------------------------------------------------------------------------------
+
+  /** Decides what the incoming turn means and renders the answer. */
+  private async interpret(run: TurnRun<TAuthUser>, isNew: boolean): Promise<void> {
+    const { input, state } = run;
+    const text = input.text.trim();
+
+    // The widget's "open the chat" turn, or the very first message of a brand-new conversation
+    // that carries nothing to interpret: show the start node.
+    if (input.selectionValue === GUIDED_START_VALUE || (isNew && text === "" && input.selectionValue === undefined)) {
+      run.matchedBy = "selection";
+      await this.restart(run);
+      return;
+    }
+
+    // A brand-new conversation whose first message already says something ("I want to pay my
+    // bill") is interpreted against the start menu. Prepare that menu silently first.
+    if (isNew) {
+      const startNode = this.flow.nodes[this.flow.start];
+      if (startNode?.kind !== "message") {
+        await this.restart(run);
+        return;
+      }
+      state.offered = await this.resolveOptions(run, startNode);
+    }
+
+    const node = this.flow.nodes[state.nodeId];
+    if (node.kind === "ask") {
+      await this.handleAnswer(run, node);
+      return;
+    }
+    if (node.kind === "attach" && input.files && input.files.length > 0) {
+      await this.handleFiles(run, node, input.files);
+      return;
+    }
+    await this.handleChoice(run, node);
+  }
+
+  /** Steps 1-5 of the interpretation order, for nodes that offer options. */
+  private async handleChoice(run: TurnRun<TAuthUser>, node: GuidedNode<TAuthUser>): Promise<void> {
+    const { input, state } = run;
+    const text = input.text.trim();
+
+    // 1. Machine value of a tapped option. A stale value (not on the current menu) is ignored
+    //    and the text steps below get their chance, since the label travels as the text too.
+    if (input.selectionValue !== undefined) {
+      const tapped = state.offered.find((o) => o.value === input.selectionValue);
+      if (tapped) return this.choose(run, tapped, "selection");
+    }
+
+    if (text !== "") {
+      // 2. Text equal to an offered label or value.
+      const lowered = text.toLowerCase();
+      const typed = state.offered.find((o) => o.label.trim().toLowerCase() === lowered || o.value.trim().toLowerCase() === lowered);
+      if (typed) return this.choose(run, typed, "label");
+
+      // 3. Global commands.
+      if (GLOBAL_COMMANDS.has(normalizeText(text))) {
+        run.matchedBy = "command";
+        return this.restart(run);
+      }
+
+      // 4. Intent matching: the current options first, then the root menu.
+      //    A confident answer from either list wins; if both are only guesses, the stronger
+      //    guess is the one the user is asked about.
+      const here = await this.matchAmong(run, text, state.offered);
+      const root = here && !here.tentative ? null : state.nodeId === this.flow.start ? null : await this.matchAmong(run, text, await this.rootOptions(run));
+      const hit = here && !here.tentative ? here : root && !root.tentative ? root : here && root ? (root.confidence > here.confidence ? root : here) : (here ?? root);
+      // A plain greeting that no menu entry claimed ("hi", "Good morning") is answered in kind.
+      // A confident match above wins, so a flow that deliberately routes "hello" keeps working.
+      if (!hit || hit.tentative) {
+        const greeting = detectGreeting(text);
+        if (greeting !== null) return this.greet(run, greeting);
+      }
+      // The very first message of a conversation that the bot did not confidently understand
+      // ("hello", or anything off-menu) is not an error and not a guess to confirm: the user has
+      // seen nothing yet, so they get the welcome and the menu, with no apology in front.
+      if (run.firstMessage && (!hit || hit.tentative)) {
+        run.matchedBy = "none";
+        return this.restart(run);
+      }
+      if (hit) return this.handleIntentHit(run, hit);
+    }
+
+    // 5. Nothing matched.
+    run.matchedBy = "none";
+    // Same rule for a first message that carried no text to read (for example a stale selection).
+    if (run.firstMessage) return this.restart(run);
+    if (node.kind === "attach") {
+      // Someone on a file request typed instead of uploading: ask for the file again.
+      run.emit({ type: "text", content: this.strings.unmatched });
+      await this.reshow(run);
+      return;
+    }
+    run.emit({ type: "text", content: this.strings.unmatched });
+    await this.enterNode(run, this.flow.onUnmatched);
+  }
+
+  /**
+   * Answers a greeting in kind ("Hi!", "Good morning!"), then shows the menu: the welcome and
+   * start options when this is the first message or the user is already on the start node, or
+   * the options they were looking at otherwise, so a stray "hi" never throws away their place.
+   */
+  private async greet(run: TurnRun<TAuthUser>, greeting: string): Promise<void> {
+    run.matchedBy = "command";
+    run.emit({ type: "text", content: this.strings.greeting.replace("{greeting}", greeting) });
+    if (run.firstMessage || run.state.nodeId === this.flow.start) return this.restart(run);
+    await this.reshow(run);
+  }
+
+  /** The user picked `option` (by tap or by typing its label). */
+  private async choose(run: TurnRun<TAuthUser>, option: OfferedOption, matchedBy: GuidedMatchedBy): Promise<void> {
+    run.matchedBy = matchedBy;
+    // The built-in menu choice also forgets what was collected; a fresh start is what it says.
+    if (option.value === GUIDED_MENU_VALUE) run.state.fields = {};
+    if (option.set) Object.assign(run.state.fields, option.set);
+    await this.enterNode(run, option.next);
+  }
+
+  /** Back to the start node, forgetting collected fields. */
+  private async restart(run: TurnRun<TAuthUser>): Promise<void> {
+    run.state.fields = {};
+    await this.enterNode(run, this.flow.start);
+  }
+
+  /** Acts on a result from intent matching (a tie, a risky target, or a clean match). */
+  private async handleIntentHit(run: TurnRun<TAuthUser>, hit: IntentHit): Promise<void> {
+    run.matchedBy = hit.method;
+
+    // A tie, or only a guess: ask instead of acting. The shortlist always ends with the way back
+    // to the menu, so someone whose text was misread is never forced to pick a wrong entry.
+    // (A guess is asked about even when it is the only one: it is below the bar for acting.)
+    if (hit.tentative || (hit.alternatives && hit.alternatives.length > 1)) {
+      const guesses = hit.alternatives && hit.alternatives.length > 0 ? hit.alternatives : [hit.option];
+      // The menu choice may itself be among the guesses (on an `end` node it is the only option);
+      // it is appended once, below.
+      const shortlist = guesses.filter((option) => option.value !== GUIDED_MENU_VALUE);
+      run.emit({ type: "text", content: hit.tentative ? this.strings.suggest : this.strings.disambiguate });
+      run.state.offered = [...shortlist, this.menuOption()];
+      this.emitOptions(run, run.state.offered);
+      return;
+    }
+
+    // Free text must never run an action by itself: ask the user to tap to confirm instead.
+    if (this.flow.nodes[hit.option.next]?.kind === "action") {
+      run.emit({ type: "text", content: this.strings.confirmQuestion });
+      run.state.offered = [hit.option];
+      this.emitOptions(run, run.state.offered);
+      return;
+    }
+
+    // Same as a tap: whatever the option records (for example which list item it stands for).
+    if (hit.option.set) Object.assign(run.state.fields, hit.option.set);
+    await this.enterNode(run, hit.option.next);
+  }
+
+  /**
+   * Runs the matcher over `options` and maps the answer back to them. A matcher that throws or
+   * answers with an unknown value counts as "no match" (a broken matcher must not break the bot).
+   */
+  private async matchAmong(run: TurnRun<TAuthUser>, text: string, options: OfferedOption[]): Promise<IntentHit | null> {
+    if (options.length === 0) return null;
+    const byValue = new Map<string, OfferedOption>();
+    for (const option of options) if (!byValue.has(option.value)) byValue.set(option.value, option);
+
+    const candidates: IntentCandidate[] = [...byValue.values()].map((option) => ({
+      value: option.value,
+      label: option.label,
+      // The target node's own phrases count too, so a flow author can put keywords on a node.
+      phrases: [...(option.phrases ?? []), ...(this.flow.nodes[option.next]?.phrases ?? [])],
+    }));
+
+    let match;
+    try {
+      match = await this.matchIntent(text, candidates, { nodeId: run.state.nodeId });
+    } catch {
+      return null;
+    }
+    const winner = match ? byValue.get(match.value) : undefined;
+    if (!match || !winner) return null;
+
+    const alternatives = match.alternatives
+      ?.map((candidate) => byValue.get(candidate.value))
+      .filter((option): option is OfferedOption => option !== undefined);
+    return { option: winner, method: match.method, confidence: match.confidence, alternatives, tentative: match.tentative === true };
+  }
+
+  /** Options of the start node (the "root-level entries" free text may jump to from anywhere). */
+  private async rootOptions(run: TurnRun<TAuthUser>): Promise<OfferedOption[]> {
+    const startNode = this.flow.nodes[this.flow.start];
+    if (startNode?.kind !== "message") return [];
+    try {
+      return await this.resolveOptions(run, startNode);
+    } catch {
+      return [];
+    }
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Answers to questions and file requests
+  // ---------------------------------------------------------------------------------------
+
+  /** The user's turn is the answer to an `ask` node. */
+  private async handleAnswer(run: TurnRun<TAuthUser>, node: AskNode<TAuthUser>): Promise<void> {
+    const text = run.input.text.trim();
+
+    // A way out of a question: the global commands still work.
+    if (GLOBAL_COMMANDS.has(normalizeText(text))) {
+      run.matchedBy = "command";
+      return this.restart(run);
+    }
+    if (node.requiresAuth && !this.isLoggedIn(run)) return this.renderAuthRequired(run);
+
+    const complaint = text === "" ? this.strings.invalidAnswer : node.validate?.(text, this.context(run));
+    if (typeof complaint === "string") {
+      // Rejected: say why and ask again. The saved state is unchanged.
+      run.matchedBy = "none";
+      run.emit({ type: "text", content: complaint === "" ? this.strings.invalidAnswer : complaint });
+      await this.renderAsk(run, node);
+      return;
+    }
+
+    run.matchedBy = "label";
+    run.state.fields[node.save] = text;
+    await this.enterNode(run, node.next);
+  }
+
+  /** The user's turn carries files for an `attach` node. */
+  private async handleFiles(run: TurnRun<TAuthUser>, node: AttachNode<TAuthUser>, files: GuidedFile[]): Promise<void> {
+    if (node.requiresAuth && !this.isLoggedIn(run)) return this.renderAuthRequired(run);
+
+    // `combine` is a widget-side feature: the server just receives the (already merged) file.
+    // An older widget that ignores `combine` sends the pictures separately, so allow up to the
+    // combine limit as well.
+    const maxFiles = node.maxFiles ?? node.combine?.maxFiles ?? 1;
+    if (files.length > maxFiles) {
+      run.matchedBy = "none";
+      run.emit({ type: "text", content: this.strings.tooManyFiles });
+      await this.renderAttach(run, node);
+      return;
+    }
+    if (node.maxSizeMB !== undefined && files.some((file) => file.size > node.maxSizeMB! * 1024 * 1024)) {
+      run.matchedBy = "none";
+      run.emit({ type: "text", content: this.strings.fileTooLarge });
+      await this.renderAttach(run, node);
+      return;
+    }
+
+    run.matchedBy = "selection";
+    this.throwIfCancelled(run);
+    const result = await node.onFiles(this.context(run), files);
+    await this.applyResult(run, result);
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Rendering nodes
+  // ---------------------------------------------------------------------------------------
+
+  /**
+   * Moves the conversation to `nodeId` and renders it. This is the single place a node is
+   * "entered", so the `requiresAuth` gate lives here: an anonymous user never gets inside a
+   * protected node, and its action never runs.
+   */
+  private async enterNode(run: TurnRun<TAuthUser>, nodeId: string): Promise<void> {
+    if (++run.hops > MAX_NODE_HOPS) throw new Error("guided flow looped without waiting for the user");
+    const node = this.flow.nodes[nodeId];
+    if (!node) throw new Error(`unknown guided node "${nodeId}"`);
+
+    if (node.requiresAuth && !this.isLoggedIn(run)) {
+      await this.renderAuthRequired(run);
+      return;
+    }
+
+    run.state.nodeId = nodeId;
+    switch (node.kind) {
+      case "message":
+        return this.renderMessage(run, node);
+      case "ask":
+        return this.renderAsk(run, node);
+      case "attach":
+        return this.renderAttach(run, node);
+      case "action":
+        return this.runAction(run, node);
+      case "end":
+        return this.renderEnd(run, node);
+      default:
+        // `handoff` is rejected by `validateFlow`; reaching it means a flow skipped validation.
+        throw new Error(`unsupported guided node kind "${(node as { kind: string }).kind}"`);
+    }
+  }
+
+  /** Shows a `message` node: its text, then its options. */
+  private async renderMessage(run: TurnRun<TAuthUser>, node: MessageNode<TAuthUser>): Promise<void> {
+    const ctx = this.context(run);
+    const text = typeof node.text === "function" ? await node.text(ctx) : node.text;
+    const options = await this.resolveOptions(run, node);
+    run.emit({ type: "text", content: text });
+    // A runtime-built list that came out empty would leave the user stuck: offer the menu.
+    run.state.offered = options.length > 0 ? options : [this.menuOption()];
+    this.emitOptions(run, run.state.offered);
+  }
+
+  /** Shows an `ask` node as a text-input card (its prompt is the card's label). */
+  private async renderAsk(run: TurnRun<TAuthUser>, node: AskNode<TAuthUser>): Promise<void> {
+    const prompt = typeof node.prompt === "function" ? node.prompt(this.context(run)) : node.prompt;
+    run.state.offered = [];
+    run.emit({ type: "ui", block: { ...node.input, kind: "text_input", label: node.input.label ?? prompt } });
+  }
+
+  /** Shows an `attach` node as a file request, plus its skip choice when it has one. */
+  private async renderAttach(run: TurnRun<TAuthUser>, node: AttachNode<TAuthUser>): Promise<void> {
+    const limit = node.combine?.maxFiles ?? node.maxFiles ?? 1;
+    const block: UiBlock = {
+      kind: "attachment_request",
+      label: node.prompt,
+      accept: node.accept,
+      multiple: limit > 1,
+      ...(limit > 1 ? { maxFiles: limit } : {}),
+      ...(node.maxSizeMB !== undefined ? { maxSizeMB: node.maxSizeMB } : {}),
+      ...(node.combine ? { combine: node.combine } : {}),
+    };
+    run.emit({ type: "ui", block });
+    run.state.offered = node.skip ? [{ label: node.skip.label, value: GUIDED_SKIP_VALUE, next: node.skip.next }] : [];
+    if (run.state.offered.length > 0) this.emitOptions(run, run.state.offered);
+  }
+
+  /** Runs an `action` node's consumer code and shows what it returned. */
+  private async runAction(run: TurnRun<TAuthUser>, node: ActionNode<TAuthUser>): Promise<void> {
+    // Checked again right before consumer code runs (the plan requires it for actions), even
+    // though `enterNode` already gates every node.
+    if (node.requiresAuth && !this.isLoggedIn(run)) return this.renderAuthRequired(run);
+    this.throwIfCancelled(run);
+    const result = await node.run(this.context(run));
+    await this.applyResult(run, result);
+  }
+
+  /** Stops the turn before consumer code with side effects starts, if the client is gone. */
+  private throwIfCancelled(run: TurnRun<TAuthUser>): void {
+    if (run.input.signal?.aborted) throw new TurnCancelledError();
+  }
+
+  /** Shows an `end` node: its text and a way back (to `next`, else to the start). */
+  private async renderEnd(run: TurnRun<TAuthUser>, node: EndNode): Promise<void> {
+    run.emit({ type: "text", content: node.text });
+    run.state.offered = [{ ...this.menuOption(), next: node.next ?? this.flow.start }];
+    this.emitOptions(run, run.state.offered);
+  }
+
+  /**
+   * Shows what an action or file handler returned: messages, an optional link button, then
+   * either the node it points to (`next`, which wins), the options it built, or just the way
+   * back to the menu so the user is never left without something to tap.
+   */
+  private async applyResult(run: TurnRun<TAuthUser>, result: ActionResult): Promise<void> {
+    if (result.set) Object.assign(run.state.fields, result.set);
+    for (const message of result.messages ?? []) run.emit({ type: "text", content: message });
+    if (result.link) run.emit({ type: "ui", block: { kind: "link_button", label: result.link.label, url: result.link.url } });
+
+    if (result.next !== undefined) {
+      await this.enterNode(run, result.next);
+      return;
+    }
+    const options = result.options ? this.checkOptions(result.options) : [];
+    run.state.offered = options.length > 0 ? options : [this.menuOption()];
+    this.emitOptions(run, run.state.offered);
+  }
+
+  /** The "log in first" answer: explanatory text and a link button. The user stays where they
+   *  were and their current menu is shown again so they are never stranded. */
+  private async renderAuthRequired(run: TurnRun<TAuthUser>): Promise<void> {
+    const auth = this.flow.authRequired;
+    if (auth) {
+      run.emit({ type: "text", content: auth.text });
+      run.emit({ type: "ui", block: { kind: "link_button", label: auth.linkLabel, url: auth.linkUrl } });
+    }
+    await this.reshow(run);
+  }
+
+  /** Renders the node recorded in the state again (used after an error or a refusal). */
+  private async reshow(run: TurnRun<TAuthUser>): Promise<void> {
+    const node = this.flow.nodes[run.state.nodeId];
+    if (node?.kind === "ask") return this.renderAsk(run, node);
+    if (node?.kind === "attach") return this.renderAttach(run, node);
+    if (run.state.offered.length === 0) run.state.offered = [this.menuOption()];
+    this.emitOptions(run, run.state.offered);
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Helpers
+  // ---------------------------------------------------------------------------------------
+
+  /** Emits an options card for `options`. */
+  private emitOptions(run: TurnRun<TAuthUser>, options: OfferedOption[]): void {
+    run.emit({
+      type: "ui",
+      block: {
+        kind: "options",
+        label: this.strings.optionsLabel,
+        options: options.map((o) => ({ label: o.label, value: o.value, ...(o.description !== undefined ? { description: o.description } : {}) })),
+      },
+    });
+  }
+
+  /** Resolves a `message` node's options (static or function) and validates them. */
+  private async resolveOptions(run: TurnRun<TAuthUser>, node: MessageNode<TAuthUser>): Promise<OfferedOption[]> {
+    const raw = typeof node.options === "function" ? await node.options(this.context(run)) : node.options;
+    return this.checkOptions(raw);
+  }
+
+  /**
+   * Validates runtime option lists: labels and values non-empty and unique (case-insensitive,
+   * because answers come back as labels) and every target an existing node. A bad list is a bug
+   * in the consumer's code, so it throws and the turn takes the generic-apology path.
+   */
+  private checkOptions(options: GuidedOption[]): OfferedOption[] {
+    const labels = new Set<string>();
+    const values = new Set<string>();
+    return options.map((option) => {
+      const label = option.label.trim().toLowerCase();
+      const value = option.value.trim().toLowerCase();
+      if (!label || !value || labels.has(label) || values.has(value)) throw new Error("invalid or duplicate guided option");
+      if (!Object.prototype.hasOwnProperty.call(this.flow.nodes, option.next)) throw new Error(`guided option points at unknown node "${option.next}"`);
+      labels.add(label);
+      values.add(value);
+      const offered: OfferedOption = { label: option.label, value: option.value, next: option.next };
+      if (option.description !== undefined) offered.description = option.description;
+      if (option.phrases !== undefined) offered.phrases = option.phrases;
+      if (option.set !== undefined) offered.set = option.set;
+      return offered;
+    });
+  }
+
+  /** The built-in "back to the main menu" choice. */
+  private menuOption(): OfferedOption {
+    return { label: this.strings.menuLabel, value: GUIDED_MENU_VALUE, next: this.flow.start };
+  }
+
+  /** Whether this turn carries a verified user. */
+  private isLoggedIn(run: TurnRun<TAuthUser>): boolean {
+    return run.input.authUser !== undefined && run.input.authUser !== null;
+  }
+
+  /** The context object handed to consumer callbacks. `fields` is the live working copy, so a
+   *  callback reading it sees everything collected so far. */
+  private context(run: TurnRun<TAuthUser>): GuidedContext<TAuthUser> {
+    return {
+      conversationId: run.input.conversationId,
+      authUser: run.input.authUser,
+      fields: run.state.fields,
+      locale: run.input.locale,
+    };
+  }
+
+  /** The error for a turn that arrived while another one was running. */
+  private busyError(): ChatError {
+    return { category: "other", code: "guided_turn_in_progress", message: this.strings.busy, retryable: true };
+  }
+}

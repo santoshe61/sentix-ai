@@ -1,0 +1,9 @@
+# Copy this alongside Dockerfile into your own deployment directory — see Dockerfile's own
+# header comment for the full setup.
+node_modules
+npm-debug.log
+.git
+.gitignore
+.env
+.env.*
+*.md

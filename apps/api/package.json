@@ -1,0 +1,111 @@
+{
+  "name": "sentix-ai",
+  "version": "0.0.1",
+  "description": "An extensible chatbot that answers from rules, from AI when it scales, and from a human when it matters. Self-hosted for Node: createChatbotServer() (AI agent runtime, tools, Web + WhatsApp channels, content moderation), an LLM-free guided mode (createGuidedServer from sentix-ai/guided), and the chat widget as dist/chatbot.js for the npm CDN.",
+  "keywords": [
+    "agent",
+    "ai",
+    "chatbot",
+    "guided-flow",
+    "human-handoff",
+    "llm",
+    "sentix",
+    "sse",
+    "vercel-ai-sdk",
+    "whatsapp",
+    "widget"
+  ],
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "Santosh Ojha <hello@santosh.top>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/santoshe61/sentix-ai.git",
+    "directory": "apps/api"
+  },
+  "homepage": "https://github.com/santoshe61/sentix-ai#readme",
+  "bugs": {
+    "url": "https://github.com/santoshe61/sentix-ai/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "!dist/dev-*",
+    "standalone-template",
+    "docs",
+    "CHANGELOG.md",
+    "NOTICE"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "unpkg": "dist/chatbot.js",
+  "jsdelivr": "dist/chatbot.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./guided": {
+      "types": "./dist/guided-server.d.ts",
+      "default": "./dist/guided-server.js"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts",
+      "default": "./dist/types.js"
+    },
+    "./protocol": {
+      "types": "./dist/protocol.d.ts",
+      "default": "./dist/protocol.js"
+    },
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "guided": [
+        "dist/guided-server.d.ts"
+      ],
+      "types": [
+        "dist/types.d.ts"
+      ],
+      "protocol": [
+        "dist/protocol.d.ts"
+      ]
+    }
+  },
+  "bin": {
+    "chatbot-standalone": "./dist/standalone/bootstrap.js"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --noEmit",
+    "pretest": "tsc -b --force",
+    "test": "node --test \"dist/**/*.test.js\"",
+    "dev": "tsc -b && node --env-file-if-exists=.env dist/dev-server.js",
+    "dev:guided": "tsc -b && node dist/dev-guided-server.js",
+    "prepack": "node ../../scripts/package-widget.mjs",
+    "postpack": "node ../../scripts/package-widget.mjs --cleanup"
+  },
+  "dependencies": {
+    "@sentix-ai/protocol": "0.0.1",
+    "@sentix-ai/types": "0.0.1",
+    "ai": "^7.0.84",
+    "zod": "^4.5.2"
+  },
+  "bundleDependencies": [
+    "@sentix-ai/protocol",
+    "@sentix-ai/types"
+  ],
+  "devDependencies": {
+    "@ai-sdk/groq": "^4.0.37",
+    "@ai-sdk/openai": "^4.0.56",
+    "@types/node": "^22.7.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}

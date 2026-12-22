@@ -1,0 +1,55 @@
+# Releases `sentix-ai` to npm with Changesets (https://github.com/changesets/changesets).
+#
+# On every push to master:
+#   - If unreleased changesets (.changeset/*.md) exist, the action opens or updates a
+#     "Version Packages" pull request that bumps the version and writes apps/api/CHANGELOG.md.
+#     Merging that pull request is the release.
+#   - If there are none and the version in apps/api/package.json is not on npm yet, the action
+#     publishes it. This is also how the very first release (0.0.1) goes out.
+#
+# One-time setup:
+#   1. Repository secret NPM_TOKEN: an npm automation token for the account that owns `sentix-ai`.
+#   2. Settings -> Actions -> General -> "Allow GitHub Actions to create and approve pull requests".
+#
+# Only apps/api is published. packages/protocol, packages/types and apps/ui are private workspaces
+# that `scripts/package-widget.mjs` folds into the tarball; they are versioned together with it.
+name: Release
+
+on:
+  push:
+    branches: [master]
+
+# One release run at a time, so two quick merges cannot publish concurrently.
+concurrency: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # push the version commit/tags, create GitHub releases
+      pull-requests: write   # open the "Version Packages" pull request
+      id-token: write        # npm provenance (a signed statement of what built the tarball)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+      # Packs apps/api and installs the tarball into a clean project before anything is published.
+      - run: npm run release:verify
+
+      - uses: changesets/action@v1
+        with:
+          version: npm run version
+          publish: npm run release
+          title: "Version Packages"
+          commit: "Version Packages"
+          createGithubReleases: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"

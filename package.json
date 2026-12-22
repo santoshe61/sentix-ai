@@ -1,0 +1,32 @@
+{
+  "name": "sentix-ai-monorepo",
+  "description": "An extensible chatbot that answers from rules, from AI when it scales, and from a human when it matters.",
+  "private": true,
+  "packageManager": "npm@11.6.1",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "dev": "PORT=3002 VITE_API_URL=http://localhost:3002 turbo run dev",
+    "dev:guided": "PORT=3003 VITE_GUIDED=1 VITE_API_URL=http://localhost:3003 turbo run dev:guided",
+    "package": "turbo run build && node scripts/package-widget.mjs",
+    "release:verify": "npm run build && node scripts/verify-package.mjs",
+    "changeset": "changeset",
+    "version": "changeset version && npm install --package-lock-only",
+    "release": "npm run build && changeset publish"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.2.0",
+    "turbo": "^2.1.0",
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "license": "Apache-2.0",
+  "author": "Santosh Ojha <hello@santosh.top>"
+}

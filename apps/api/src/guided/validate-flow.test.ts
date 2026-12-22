@@ -1,0 +1,155 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import type { GuidedFlow } from "@sentix-ai/types";
+import { GuidedFlowError, collectFlowProblems, validateFlow } from "./validate-flow.js";
+
+/** A small valid, fully static flow the tests then break one way at a time. */
+function goodFlow(): GuidedFlow {
+  return {
+    start: "start",
+    onUnmatched: "start",
+    nodes: {
+      start: {
+        kind: "message",
+        text: "Hi",
+        options: [
+          { label: "Billing", value: "billing", next: "billing" },
+          { label: "Name", value: "name", next: "ask-name" },
+        ],
+      },
+      billing: { kind: "end", text: "Done", next: "start" },
+      "ask-name": { kind: "ask", prompt: "Name?", input: {}, save: "name", next: "billing" },
+    },
+  };
+}
+
+test("validateFlow: a good flow passes", () => {
+  assert.doesNotThrow(() => validateFlow(goodFlow()));
+});
+
+test("validateFlow: unknown start and onUnmatched are reported", () => {
+  const flow = goodFlow();
+  flow.start = "nope";
+  flow.onUnmatched = "nada";
+  const problems = collectFlowProblems(flow);
+  assert.ok(problems.some((p) => p.includes('flow.start "nope"')));
+  assert.ok(problems.some((p) => p.includes('flow.onUnmatched "nada"')));
+});
+
+test("validateFlow: an unknown next id is reported", () => {
+  const flow = goodFlow();
+  (flow.nodes["billing"] as { next?: string }).next = "ghost";
+  assert.ok(collectFlowProblems(flow).some((p) => p.includes('unknown node "ghost"')));
+});
+
+test("validateFlow: an unreachable node is reported", () => {
+  const flow = goodFlow();
+  flow.nodes["orphan"] = { kind: "end", text: "x" };
+  assert.ok(collectFlowProblems(flow).some((p) => p.includes('Node "orphan" is unreachable')));
+});
+
+test("validateFlow: the unreachable check is skipped when runtime edges exist", () => {
+  const flow = goodFlow();
+  flow.nodes["orphan"] = { kind: "end", text: "x" };
+  flow.nodes["act"] = { kind: "action", run: async () => ({}) };
+  assert.equal(collectFlowProblems(flow).filter((p) => p.includes("unreachable")).length, 0);
+});
+
+/** A flow whose one action is reached by a menu option and may continue at "billing" or "after". */
+function flowWithAction(targets?: string[]): GuidedFlow {
+  const flow = goodFlow();
+  (flow.nodes["start"] as { options: Array<{ label: string; value: string; next: string }> }).options.push({ label: "Run", value: "run", next: "act" });
+  flow.nodes["act"] = { kind: "action", run: async () => ({ next: "after" }), ...(targets ? { targets } : {}) };
+  flow.nodes["after"] = { kind: "end", text: "After" };
+  return flow;
+}
+
+test("validateFlow: an action that declares targets keeps the unreachable check on, and its targets count as edges", () => {
+  const flow = flowWithAction(["after"]);
+  assert.deepEqual(collectFlowProblems(flow), []);
+
+  flow.nodes["orphan"] = { kind: "end", text: "x" };
+  assert.ok(collectFlowProblems(flow).some((p) => p.includes('Node "orphan" is unreachable')));
+});
+
+test("validateFlow: without targets the same flow cannot tell and reports nothing", () => {
+  const flow = flowWithAction();
+  flow.nodes["orphan"] = { kind: "end", text: "x" };
+  assert.equal(collectFlowProblems(flow).filter((p) => p.includes("unreachable")).length, 0);
+});
+
+test("validateFlow: a typo in targets is reported, and an undeclared sibling still turns the check off", () => {
+  const typo = flowWithAction(["afterr"]);
+  assert.ok(collectFlowProblems(typo).some((p) => p.includes('Node "act"') && p.includes('unknown node "afterr"')));
+
+  const mixed = flowWithAction(["after"]);
+  mixed.nodes["other"] = { kind: "action", run: async () => ({}) };
+  mixed.nodes["orphan"] = { kind: "end", text: "x" };
+  assert.equal(collectFlowProblems(mixed).filter((p) => p.includes("unreachable")).length, 0);
+});
+
+test("validateFlow: function options and attach nodes can declare targets too", () => {
+  const flow = goodFlow();
+  flow.nodes["start"] = {
+    kind: "message",
+    text: "Hi",
+    options: async () => [{ label: "Billing", value: "billing", next: "billing" }],
+    targets: ["billing", "ask-name"],
+  };
+  flow.nodes["upload"] = { kind: "attach", prompt: "Files", accept: "image", onFiles: async () => ({ next: "billing" }), targets: ["billing"] };
+  flow.nodes["ask-name"] = { kind: "ask", prompt: "Name?", input: {}, save: "name", next: "upload" };
+  assert.deepEqual(collectFlowProblems(flow), []);
+});
+
+test("validateFlow: a static message node with no options is a dead end", () => {
+  const flow = goodFlow();
+  flow.nodes["start"] = { kind: "message", text: "Hi", options: [] };
+  assert.ok(collectFlowProblems(flow).some((p) => p.includes("dead end")));
+});
+
+test("validateFlow: a function-valued option list is not flagged as empty", () => {
+  const flow = goodFlow();
+  flow.nodes["start"] = { kind: "message", text: "Hi", options: async () => [] };
+  assert.equal(collectFlowProblems(flow).filter((p) => p.includes("dead end")).length, 0);
+});
+
+test("validateFlow: duplicate labels and values are reported case-insensitively", () => {
+  const flow = goodFlow();
+  flow.nodes["start"] = {
+    kind: "message",
+    text: "Hi",
+    options: [
+      { label: "Billing", value: "a", next: "billing" },
+      { label: "billing", value: "A", next: "billing" },
+    ],
+  };
+  const problems = collectFlowProblems(flow);
+  assert.ok(problems.some((p) => p.includes("duplicate option label")));
+  assert.ok(problems.some((p) => p.includes("duplicate option value")));
+});
+
+test("validateFlow: handoff nodes are rejected", () => {
+  const flow = goodFlow();
+  flow.nodes["human"] = { kind: "handoff" };
+  assert.ok(collectFlowProblems(flow).some((p) => p.includes("handoff")));
+});
+
+test("validateFlow: requiresAuth without flow.authRequired is reported", () => {
+  const flow = goodFlow();
+  flow.nodes["billing"] = { kind: "end", text: "Done", requiresAuth: true };
+  assert.ok(collectFlowProblems(flow).some((p) => p.includes("authRequired")));
+});
+
+test("validateFlow: throws one error listing every problem", () => {
+  const flow = goodFlow();
+  flow.start = "nope";
+  flow.nodes["human"] = { kind: "handoff" };
+  try {
+    validateFlow(flow);
+    assert.fail("expected a throw");
+  } catch (error) {
+    assert.ok(error instanceof GuidedFlowError);
+    assert.ok(error.problems.length >= 2);
+    assert.ok(error.message.includes("nope") && error.message.includes("handoff"));
+  }
+});

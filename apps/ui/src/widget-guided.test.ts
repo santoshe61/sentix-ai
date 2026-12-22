@@ -1,0 +1,297 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import type { ChatEvent, ChatStreamMessage, ChatTurnRequest } from "@sentix-ai/protocol";
+import { GUIDED_START_VALUE } from "@sentix-ai/protocol";
+import type { ChatbotConfigOptions } from "@sentix-ai/types";
+import type { Transport } from "./transport/types.js";
+import { ChatbotWidgetImpl } from "./widget.js";
+
+/**
+ * Widget-side behaviour for guided mode and the R5 / retry fixes. Like `widget-attachments.test.ts`,
+ * it runs the widget without a DOM (`autoInit: false`, `mount: false`) and drives each turn's
+ * events by hand through a fake transport, so everything asserted here is visible state: the
+ * requests the widget sent and the transcript it built.
+ */
+class FakeTransport implements Transport {
+  calls: ChatTurnRequest[] = [];
+  /** Every `cancelTurn` the widget made, in order. */
+  cancelled: Array<{ turnId: string; token: unknown }> = [];
+  private readonly handlers = new Map<string, (message: ChatStreamMessage) => void>();
+
+  async sendTurn(request: ChatTurnRequest, onEvent: (message: ChatStreamMessage) => void): Promise<void> {
+    this.calls.push(request);
+    this.handlers.set(request.turnId, onEvent);
+  }
+
+  async cancelTurn(turnId: string, token: unknown): Promise<void> {
+    this.cancelled.push({ turnId, token });
+  }
+
+  emit(turnId: string, event: ChatEvent): void {
+    this.handlers.get(turnId)?.({ conversationId: "conv-1", turnId, turnSequence: 1, timestamp: new Date().toISOString(), event });
+  }
+}
+
+function makeWidget(configOverrides: Partial<ChatbotConfigOptions> = {}): { widget: ChatbotWidgetImpl; transport: FakeTransport } {
+  const transport = new FakeTransport();
+  const widget = new ChatbotWidgetImpl(
+    {
+      identity: { name: "Bot" },
+      connection: { apiUrl: "http://localhost" },
+      appearance: { autoInit: false, mount: false },
+      ...configOverrides,
+    },
+    transport,
+  );
+  return { widget, transport };
+}
+
+/** Puts an `options` block in the transcript the way a `ui` event would, and returns its item id. */
+function showOptions(widget: ChatbotWidgetImpl, transport: FakeTransport, multiple = false): string {
+  widget.submitUserText("hi");
+  const turnId = transport.calls[transport.calls.length - 1].turnId;
+  transport.emit(turnId, {
+    type: "ui",
+    block: {
+      kind: "options",
+      label: "Pick one",
+      multiple,
+      options: [
+        { label: "Billing", value: "billing", description: "Invoices and payments" },
+        { label: "Support", value: "support" },
+      ],
+    },
+  });
+  transport.emit(turnId, { type: "done", turnId });
+  const items = widget.store.getState().transcript;
+  const block = items.find((i) => i.kind === "ui_block");
+  assert.ok(block, "the options block should be in the transcript");
+  return block.id;
+}
+
+describe("ChatbotWidgetImpl — selection on option tap", () => {
+  it("sends the tapped option's value as message.selection while the label stays the content", () => {
+    const { widget, transport } = makeWidget();
+    const blockId = showOptions(widget, transport);
+
+    widget.answerUiBlock(blockId, "billing", "Billing");
+
+    const request = transport.calls[transport.calls.length - 1];
+    assert.equal(request.message.content, "Billing");
+    assert.deepEqual(request.message.selection, { value: "billing" });
+  });
+
+  it("sends no selection for typed text", () => {
+    const { widget, transport } = makeWidget();
+    widget.submitUserText("billing please");
+    assert.equal("selection" in transport.calls[0].message, false);
+  });
+
+  it("sends no selection for a multi-select answer, which has no single value", () => {
+    const { widget, transport } = makeWidget();
+    const blockId = showOptions(widget, transport, true);
+
+    widget.answerUiBlock(blockId, ["billing", "support"], "Billing, Support");
+
+    const request = transport.calls[transport.calls.length - 1];
+    assert.equal("selection" in request.message, false);
+  });
+});
+
+describe("ChatbotWidgetImpl — features.startOnOpen", () => {
+  it("sends one silent programmatic start turn on first open, with no user bubble", () => {
+    const { widget, transport } = makeWidget({ features: { startOnOpen: true } });
+
+    widget.openWindow();
+
+    assert.equal(transport.calls.length, 1);
+    const message = transport.calls[0].message;
+    assert.equal(message.content, "");
+    assert.equal(message.source, "programmatic");
+    assert.deepEqual(message.selection, { value: GUIDED_START_VALUE });
+    // No local greeting either: the server's start node is the greeting.
+    assert.deepEqual(widget.store.getState().transcript, []);
+  });
+
+  it("does not send it a second time when the window is closed and reopened", () => {
+    const { widget, transport } = makeWidget({ features: { startOnOpen: true } });
+    widget.openWindow();
+    widget.closeWindow();
+    widget.openWindow();
+    widget.toggleWindow();
+    widget.toggleWindow();
+    assert.equal(transport.calls.length, 1);
+  });
+
+  it("sends it again for the new conversation after resetConversation", () => {
+    const { widget, transport } = makeWidget({ features: { startOnOpen: true } });
+    widget.openWindow();
+    widget.resetConversation();
+    assert.equal(transport.calls.length, 2);
+    assert.notEqual(transport.calls[0].conversationId, transport.calls[1].conversationId);
+  });
+
+  it("does nothing when startOnOpen is off: the normal greeting is shown and nothing is sent", () => {
+    const { widget, transport } = makeWidget();
+    widget.openWindow();
+    assert.equal(transport.calls.length, 0);
+    assert.equal(widget.store.getState().transcript[0]?.kind, "agent_text");
+  });
+});
+
+describe("ChatbotWidgetImpl — R5 missing apiUrl", () => {
+  it("shows a visible configuration error, locks the composer and never answers", () => {
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      const widget = new ChatbotWidgetImpl({
+        identity: { name: "Bot" },
+        connection: { apiUrl: "" },
+        appearance: { autoInit: false, mount: false },
+      });
+      const state = widget.store.getState();
+      assert.equal(state.composerLocked, true);
+      const [notice] = state.transcript;
+      assert.equal(notice.kind, "error");
+      assert.match(notice.kind === "error" ? notice.message : "", /isn't set up/);
+
+      // A host calling sendMessage(..., true) must not produce a bubble or an answer either.
+      widget.sendMessage("hello", true);
+      assert.equal(widget.store.getState().transcript.length, 1);
+    } finally {
+      console.error = originalError;
+    }
+  });
+
+  it("uses the configErrorMessage string override", () => {
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      const widget = new ChatbotWidgetImpl({
+        identity: { name: "Bot" },
+        connection: { apiUrl: "" },
+        appearance: { autoInit: false, mount: false },
+        i18n: { strings: { configErrorMessage: "Chat is offline." } },
+      });
+      const [notice] = widget.store.getState().transcript;
+      assert.equal(notice.kind === "error" ? notice.message : "", "Chat is offline.");
+    } finally {
+      console.error = originalError;
+    }
+  });
+
+  it("an explicit transport still works without an apiUrl (tests and the dev page rely on it)", () => {
+    const { widget, transport } = makeWidget({ connection: { apiUrl: "" } });
+    widget.submitUserText("hello");
+    assert.equal(transport.calls.length, 1);
+  });
+});
+
+describe("ChatbotWidgetImpl — retry on a retryable error", () => {
+  it("marks a retryable error and resends the same turn without a second user bubble", () => {
+    const { widget, transport } = makeWidget();
+    widget.submitUserText("where is my order");
+    const first = transport.calls[0];
+    transport.emit(first.turnId, { type: "error", error: { category: "other", code: "busy", message: "Busy, try again.", retryable: true } });
+    transport.emit(first.turnId, { type: "done", turnId: first.turnId });
+
+    const errorItem = widget.store.getState().transcript.find((i) => i.kind === "error");
+    assert.ok(errorItem && errorItem.kind === "error" && errorItem.retryable);
+
+    widget.retryFromError(errorItem.id);
+
+    assert.equal(transport.calls.length, 2);
+    assert.equal(transport.calls[1].message.content, "where is my order");
+    const userBubbles = widget.store.getState().transcript.filter((i) => i.kind === "user_text");
+    assert.equal(userBubbles.length, 1, "the retry must not add a second copy of the user's message");
+    // The old error no longer offers a button once a newer turn is running.
+    const stale = widget.store.getState().transcript.find((i) => i.id === errorItem.id);
+    assert.ok(stale && stale.kind === "error" && !stale.retryable);
+  });
+
+  it("retries a tapped option with its selection value", () => {
+    const { widget, transport } = makeWidget();
+    const blockId = showOptions(widget, transport);
+    widget.answerUiBlock(blockId, "billing", "Billing");
+    const tapped = transport.calls[transport.calls.length - 1];
+    transport.emit(tapped.turnId, { type: "error", error: { category: "other", code: "busy", message: "Busy.", retryable: true } });
+    transport.emit(tapped.turnId, { type: "done", turnId: tapped.turnId });
+
+    const errorItem = widget.store.getState().transcript.find((i) => i.kind === "error");
+    assert.ok(errorItem);
+    widget.retryFromError(errorItem.id);
+
+    const retried = transport.calls[transport.calls.length - 1];
+    assert.equal(retried.message.content, "Billing");
+    assert.deepEqual(retried.message.selection, { value: "billing" });
+  });
+
+  it("offers no retry for a non-retryable error", () => {
+    const { widget, transport } = makeWidget();
+    widget.submitUserText("hi");
+    const first = transport.calls[0];
+    transport.emit(first.turnId, { type: "error", error: { category: "other", code: "nope", message: "No.", retryable: false } });
+    const errorItem = widget.store.getState().transcript.find((i) => i.kind === "error");
+    assert.ok(errorItem && errorItem.kind === "error");
+    assert.equal(errorItem.retryable, false);
+    widget.retryFromError(errorItem.id);
+    assert.equal(transport.calls.length, 1);
+  });
+
+  it("offers no retry for a turn that carried files, since the bytes are not kept", () => {
+    const { widget, transport } = makeWidget();
+    widget.submitUserText("photo", [{ file: new File([new Uint8Array(2)], "p.webp", { type: "image/webp" }) }]);
+    const first = transport.calls[0];
+    transport.emit(first.turnId, { type: "error", error: { category: "other", code: "busy", message: "Busy.", retryable: true } });
+    const errorItem = widget.store.getState().transcript.find((i) => i.kind === "error");
+    assert.ok(errorItem && errorItem.kind === "error");
+    assert.equal(errorItem.retryable, false);
+  });
+
+  it("a retryable failure of the silent start turn can be retried as another start turn", () => {
+    const { widget, transport } = makeWidget({ features: { startOnOpen: true } });
+    widget.openWindow();
+    const first = transport.calls[0];
+    transport.emit(first.turnId, { type: "error", error: { category: "other", code: "busy", message: "Busy.", retryable: true } });
+    transport.emit(first.turnId, { type: "done", turnId: first.turnId });
+
+    const errorItem = widget.store.getState().transcript.find((i) => i.kind === "error");
+    assert.ok(errorItem);
+    widget.retryFromError(errorItem.id);
+
+    assert.equal(transport.calls.length, 2);
+    assert.deepEqual(transport.calls[1].message.selection, { value: GUIDED_START_VALUE });
+    assert.equal(widget.store.getState().transcript.filter((i) => i.kind === "user_text").length, 0);
+  });
+});
+
+describe("ChatbotWidgetImpl — telling the server to cancel (B7)", () => {
+  it("cancels a turn that is still running when the conversation is reset, with the auth token", () => {
+    const { widget, transport } = makeWidget();
+    widget.setAuth("tok-1");
+    widget.submitUserText("hi");
+    const turnId = transport.calls[0].turnId;
+
+    widget.resetConversation();
+
+    assert.deepEqual(transport.cancelled, [{ turnId, token: "tok-1" }]);
+  });
+
+  it("cancels on end chat too", () => {
+    const { widget, transport } = makeWidget();
+    widget.submitUserText("hi");
+    widget.endConversation();
+    assert.equal(transport.cancelled.length, 1);
+  });
+
+  it("does not cancel a turn that already finished", () => {
+    const { widget, transport } = makeWidget();
+    widget.submitUserText("hi");
+    const turnId = transport.calls[0].turnId;
+    transport.emit(turnId, { type: "done", turnId });
+
+    widget.resetConversation();
+
+    assert.deepEqual(transport.cancelled, []);
+  });
+});

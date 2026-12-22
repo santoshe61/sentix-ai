@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chatbot Widget — Dev Harness</title>
+  </head>
+  <body>
+    <!--
+      Dev-only harness for `npm run dev` (vite). Not part of the shipped widget bundle — a
+      customer's real host page never sees this file, only `<script src=".../chatbot.js">`
+      (see the design doc → "# Usage"). Its only job is to give Phase 3 a real page to
+      click the widget in against the mock transport, per the "Scaffold + core chat UI" scope.
+    -->
+    <div style="font-family: sans-serif; max-width: 640px; margin: 48px auto; padding: 0 24px; color: #444;">
+      <h1>Host page</h1>
+      <p>This stands in for a customer's website. The chat widget below is mounted onto it exactly the way <code>chatbot.js</code> would be on a real page — floating launcher, bottom-right.</p>
+      <p>Try the demo script: open the widget, send any message, answer the pincode prompt, then pick a delivery option.</p>
+      <div id="embedded-demo" style="margin-top: 32px; width: 100%; height: 520px; border: 1px dashed #ccc; border-radius: 8px;"></div>
+      <p style="margin-top: 8px; font-size: 13px;">↑ an <code>embedded</code>-mode instance, mounted inline into <code>#embedded-demo</code>.</p>
+    </div>
+    <script type="module" src="/src/dev-main.ts"></script>
+  </body>
+</html>

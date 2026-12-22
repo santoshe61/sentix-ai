@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    a { color: oklch(58% 0.19 280); }
+    a:hover { color: oklch(50% 0.19 280); }
+  </style>
+</helmet>
+
+<div style="position: relative; width: 380px; height: 380px; background: oklch(96% 0.008 75); overflow: hidden;">
+
+  <!-- faint host page context -->
+  <div style="position: absolute; inset: 0; padding: 22px;">
+    <div style="width: 96px; height: 10px; border-radius: 5px; background: oklch(90% 0.009 75);"></div>
+    <div style="margin-top: 22px; width: 210px; height: 14px; border-radius: 4px; background: oklch(91% 0.009 75);"></div>
+    <div style="margin-top: 10px; width: 160px; height: 14px; border-radius: 4px; background: oklch(93% 0.008 75);"></div>
+    <div style="margin-top: 28px; display: flex; gap: 12px;">
+      <div style="width: 96px; height: 64px; border-radius: 10px; background: oklch(93% 0.008 75);"></div>
+      <div style="width: 96px; height: 64px; border-radius: 10px; background: oklch(93% 0.008 75);"></div>
+    </div>
+  </div>
+
+  <!-- launcher bubble -->
+  <div style="position: absolute; right: 24px; bottom: 24px; width: 64px; height: 64px; border-radius: 50%; background: oklch(58% 0.19 280); display: flex; align-items: center; justify-content: center; box-shadow: 0 16px 32px -10px oklch(45% 0.18 280 / 0.55), 0 4px 10px -2px oklch(45% 0.18 280 / 0.35); cursor: pointer;">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="oklch(99% 0.005 280)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8A2.5 2.5 0 0 1 17.5 16H9l-4.2 3.4a.5.5 0 0 1-.8-.4V16A2.5 2.5 0 0 1 4 13.5v-8Z"/>
+      <circle cx="9" cy="9.5" r=".9" fill="oklch(99% 0.005 280)" stroke="none"/>
+      <circle cx="12.5" cy="9.5" r=".9" fill="oklch(99% 0.005 280)" stroke="none"/>
+      <circle cx="16" cy="9.5" r=".9" fill="oklch(99% 0.005 280)" stroke="none"/>
+    </svg>
+  </div>
+
+  <!-- unread badge -->
+  <div style="position: absolute; right: 20px; bottom: 76px; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: oklch(63% 0.2 25); border: 2px solid oklch(96% 0.008 75); display: flex; align-items: center; justify-content: center;">
+    <span style="font-size: 11px; font-weight: 700; color: oklch(99% 0.005 25);">1</span>
+  </div>
+
+</div>
+</x-dc>
+</body>
+</html>

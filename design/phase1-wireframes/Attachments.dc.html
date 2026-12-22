@@ -1,0 +1,137 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    a { color: oklch(58% 0.19 280); }
+    a:hover { color: oklch(50% 0.19 280); }
+  </style>
+</helmet>
+
+<div style="position: relative; width: 460px; height: 700px; background: oklch(96% 0.008 75); overflow: hidden;">
+  <div style="position: absolute; left: 20px; top: 20px; width: 420px; height: 660px; border-radius: 16px; background: oklch(99% 0.003 75); box-shadow: 0 20px 40px -12px oklch(20% 0.02 280 / 0.26); display: flex; flex-direction: column; overflow: hidden;">
+
+    <!-- header -->
+    <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 9px; padding: 12px 16px; border-bottom: 1px solid oklch(90% 0.008 75);">
+      <div style="width: 32px; height: 32px; border-radius: 50%; background: oklch(93% 0.035 280); flex: 0 0 auto;"></div>
+      <div style="flex: 1 1 auto;">
+        <div style="font-size: 13.5px; font-weight: 700; color: oklch(23% 0.016 75); line-height: 1.2;">Aria</div>
+        <div style="display: flex; align-items: center; gap: 5px; margin-top: 2px;">
+          <span style="width: 6px; height: 6px; border-radius: 50%; background: oklch(65% 0.15 150); display: inline-block;"></span>
+          <span style="font-size: 11.5px; color: oklch(52% 0.02 75);">AI Assistant</span>
+        </div>
+      </div>
+      <div style="width: 28px; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center;" title="Enter fullscreen">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="oklch(52% 0.02 75)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+      </div>
+      <div style="width: 28px; height: 28px; border-radius: 8px; display: flex; align-items: center; justify-content: center;" title="Close window">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="oklch(52% 0.02 75)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </div>
+    </div>
+
+    <!-- message list -->
+    <div style="flex: 1 1 auto; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px; padding: 16px; background: oklch(97.5% 0.006 75);">
+
+      <!-- agent bubble + attachment_request block -->
+      <div style="display: flex; align-items: flex-end; gap: 8px;">
+        <div style="width: 26px; height: 26px; border-radius: 50%; background: oklch(93% 0.035 280); flex: 0 0 auto;"></div>
+        <div style="max-width: 82%; display: flex; flex-direction: column; gap: 8px;">
+          <div style="background: oklch(94% 0.007 75); color: oklch(23% 0.016 75); font-size: 13.5px; line-height: 1.45; padding: 10px 13px; border-radius: 14px 14px 14px 4px;">
+            Could you send a photo of the damaged item so I can file your claim?
+          </div>
+          <div style="background: oklch(99% 0.003 75); border: 1.5px dashed oklch(82% 0.06 280); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;">
+            <div style="width: 36px; height: 36px; border-radius: 50%; background: oklch(93% 0.035 280); display: flex; align-items: center; justify-content: center;">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="oklch(58% 0.19 280)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+            </div>
+            <div style="font-size: 12.5px; font-weight: 700; color: oklch(23% 0.016 75);">Attach a photo</div>
+            <div style="font-size: 11px; color: oklch(58% 0.02 75);">JPG or PNG &middot; up to 10 MB</div>
+            <div style="margin-top: 2px; padding: 7px 16px; border-radius: 8px; background: {{accentSoft}}; ">
+              <span style="font-size: 12px; font-weight: 700; color: oklch(58% 0.19 280);">Choose file</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- user message: sent attachment -->
+      <div style="display: flex; justify-content: flex-end;">
+        <div style="max-width: 72%; background: oklch(93% 0.02 280); border: 1px solid oklch(82% 0.06 280); border-radius: 14px 14px 4px 14px; padding: 8px; display: flex; align-items: center; gap: 10px;">
+          <div style="width: 44px; height: 44px; border-radius: 8px; background: linear-gradient(135deg, oklch(70% 0.1 230), oklch(65% 0.12 260)); flex: 0 0 auto; display: flex; align-items: center; justify-content: center;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="oklch(98% 0.01 250)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10.5" r="1.6" fill="oklch(98% 0.01 250)" stroke="none"/><path d="M21 16l-5.5-5.5a1.5 1.5 0 0 0-2.1 0L5 19"/></svg>
+          </div>
+          <div style="min-width: 0;">
+            <div style="font-size: 12.5px; font-weight: 700; color: oklch(23% 0.02 280);">IMG_2481.jpg</div>
+            <div style="font-size: 11px; color: oklch(50% 0.04 280); margin-top: 1px;">1.2 MB &middot; optimized to WebP</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- status -->
+      <div style="display: flex; align-items: center; gap: 8px;">
+        <div style="width: 26px; height: 26px; border-radius: 50%; background: oklch(93% 0.035 280); flex: 0 0 auto;"></div>
+        <div style="display: flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 12px; background: oklch(94% 0.007 75);">
+          <span style="font-size: 12.5px; font-style: italic; color: oklch(52% 0.02 75);">Filing your claim&hellip;</span>
+          <span style="display: flex; gap: 3px;">
+            <span style="width: 4px; height: 4px; border-radius: 50%; background: oklch(52% 0.02 75);"></span>
+            <span style="width: 4px; height: 4px; border-radius: 50%; background: oklch(52% 0.02 75); opacity: .6;"></span>
+            <span style="width: 4px; height: 4px; border-radius: 50%; background: oklch(52% 0.02 75); opacity: .3;"></span>
+          </span>
+        </div>
+      </div>
+
+      <!-- agent bubble + download_artifact block -->
+      <div style="display: flex; align-items: flex-end; gap: 8px;">
+        <div style="width: 26px; height: 26px; border-radius: 50%; background: oklch(93% 0.035 280); flex: 0 0 auto;"></div>
+        <div style="max-width: 82%; display: flex; flex-direction: column; gap: 8px;">
+          <div style="background: oklch(94% 0.007 75); color: oklch(23% 0.016 75); font-size: 13.5px; line-height: 1.45; padding: 10px 13px; border-radius: 14px 14px 14px 4px;">
+            Done &mdash; here's a copy of your claim confirmation.
+          </div>
+          <div style="background: oklch(99% 0.003 75); border: 1px solid oklch(90% 0.008 75); border-radius: 12px; padding: 10px 12px; display: flex; align-items: center; gap: 10px;">
+            <div style="width: 38px; height: 38px; border-radius: 8px; background: oklch(94% 0.04 25); flex: 0 0 auto; display: flex; align-items: center; justify-content: center; position: relative;">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="oklch(52% 0.16 25)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+            </div>
+            <div style="flex: 1 1 auto; min-width: 0;">
+              <div style="font-size: 12.5px; font-weight: 700; color: oklch(23% 0.016 75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">claim-confirmation.pdf</div>
+              <div style="font-size: 11px; color: oklch(55% 0.02 75); margin-top: 1px;">184 KB</div>
+            </div>
+            <div style="width: 30px; height: 30px; border-radius: 50%; background: color-mix(in oklch, oklch(58% 0.19 280) 12%, white); display: flex; align-items: center; justify-content: center; flex: 0 0 auto;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="oklch(58% 0.19 280)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- composer: active, attachment affordance emphasized -->
+    <div style="flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-top: 1px solid oklch(90% 0.008 75);">
+      <div style="flex: 1; display: flex; align-items: center; gap: 8px; background: oklch(94.5% 0.006 75); border-radius: 20px; padding: 9px 8px 9px 14px;">
+        <span style="flex: 1; font-size: 13px; color: oklch(68% 0.015 75);">Type your message&hellip;</span>
+        <div style="width: 28px; height: 28px; border-radius: 50%; background: color-mix(in oklch, oklch(58% 0.19 280) 12%, white); display: flex; align-items: center; justify-content: center;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="oklch(58% 0.19 280)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        </div>
+      </div>
+      <div style="width: 36px; height: 36px; border-radius: 50%; background: oklch(58% 0.19 280); display: flex; align-items: center; justify-content: center; flex: 0 0 auto;">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="oklch(99% 0.006 280)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+      </div>
+    </div>
+
+  </div>
+</div>
+</x-dc>
+<script data-dc-script data-props='{"accentSoft":{"editor":"color","default":"#EDE9FE"}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { accentSoft: this.props.accentSoft ?? '#EDE9FE' };
+  }
+}
+</script>
+</body>
+</html>

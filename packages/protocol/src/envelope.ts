@@ -1,0 +1,111 @@
+import type { ConversationId, TurnId, TurnSequence, ToolCallId } from "./identifiers.js";
+import type { UiBlock } from "./ui-schema.js";
+import type { ChatError } from "./error.js";
+import type { SignedMessage } from "./transcript.js";
+
+export interface TextEvent {
+  type: "text";
+  content: string;
+  /**
+   * Present only in client-held-history mode (no `storageAdaptor` configured — see
+   * the design doc → "## Decision: who holds conversation history across turns") — the
+   * signed envelope for this exact message. The client must hold this verbatim and resend it as
+   * part of `ChatTurnRequest.transcriptSoFar` on its next turn; the backend verifies the
+   * signature on the way back in and drops anything that doesn't check out
+   * (`isVerifiedHistoryEntry`, `transcript.ts`). Absent when `storageAdaptor` is configured —
+   * the backend holds its own copy there instead, and the client only needs to send a
+   * `conversationId` reference.
+   */
+  signed?: SignedMessage;
+}
+
+/**
+ * Safe UX metadata authored by the runtime/tool layer, never the model's raw chain-of-thought
+ * streamed verbatim — both a privacy concern (unintended leakage) and a trust-model one (see
+ * the Trust model decision: reasoning text is untrusted-content surface). `label` is an open
+ * string, not a fixed enum — "thinking"/"searching" are presets, not the ceiling.
+ */
+export interface StatusEvent {
+  type: "status";
+  label: string;
+  icon?: string;
+}
+
+export interface ToolCallEvent {
+  type: "tool_call";
+  toolCallId: ToolCallId;
+  name: string;
+  /** Validated against the tool's own declared input schema by the Execution/Security Gateway
+   *  before execute() runs — not this type's job to constrain further. */
+  input: unknown;
+}
+
+export interface ToolResultEvent {
+  type: "tool_result";
+  toolCallId: ToolCallId;
+  output: unknown;
+}
+
+export interface UiEvent {
+  type: "ui";
+  block: UiBlock;
+}
+
+export interface AuthenticationEvent {
+  type: "authentication";
+  /** Reflects "the client called setAuth with a non-null value" — a client-side claim, not a
+   *  server-verified fact. Nothing sensitive should ever be gated on this alone. */
+  isAuth: boolean;
+}
+
+export interface ErrorEvent {
+  type: "error";
+  error: ChatError;
+}
+
+export interface DoneEvent {
+  type: "done";
+  turnId: TurnId;
+}
+
+export type ChatEvent =
+  | TextEvent
+  | StatusEvent
+  | ToolCallEvent
+  | ToolResultEvent
+  | UiEvent
+  | AuthenticationEvent
+  | ErrorEvent
+  | DoneEvent;
+
+/** One item in the streamed response body for a turn. */
+export interface ChatStreamMessage {
+  conversationId: ConversationId;
+  turnId: TurnId;
+  turnSequence: TurnSequence;
+  timestamp: string;
+  event: ChatEvent;
+}
+
+/** `source: "programmatic"` marks a widget-injected message (sendMessage(..., true)) so
+ *  backend/prompt construction can tell it apart from something the end user actually typed. */
+export type MessageSource = "user" | "programmatic";
+
+export interface UserMessage {
+  content: string;
+  source: MessageSource;
+  /**
+   * Present when the user tapped an `options` entry. `value` is the machine value of the option
+   * (`options[].value`); `content` still carries the option's label for display and for servers
+   * that predate this field, so an old server just sees the label as ordinary text. Additive:
+   * an old server ignores unknown request fields, an old widget never sends it.
+   *
+   * The reserved value `"__start__"` (see `GUIDED_START_VALUE`) asks a guided server to show its
+   * start node; an LLM server treats such a turn as an empty message.
+   */
+  selection?: { value: string };
+}
+
+/** Reserved `selection.value` a widget sends (with `features.startOnOpen`) to open a guided
+ *  conversation without the user having typed anything. */
+export const GUIDED_START_VALUE = "__start__";

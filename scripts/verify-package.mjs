@@ -1,0 +1,134 @@
+#!/usr/bin/env node
+/**
+ * Release gate: proves the `sentix-ai` tarball a customer would get from `npm install` is
+ * complete and self-contained, *before* anything is published.
+ *
+ * What it does, in order:
+ *   1. `npm pack` `apps/api` into a temp directory (this runs the real `prepack`/`postpack`
+ *      hooks, so the widget bundle, docs, LICENSE and vendored `@sentix-ai/*` packages are all
+ *      exercised exactly as `npm publish` would exercise them).
+ *   2. Lists the tarball and asserts: required files present, no compiled tests / dev fixtures,
+ *      and both bundled workspace packages inside.
+ *   3. Installs the tarball into an empty consumer project and imports every public entry point
+ *      (`.`, `./guided`, `./types`, `./protocol`) the way a customer's code would.
+ *   4. Type-checks a small TypeScript file against those entry points under both modern
+ *      (`NodeNext`) and legacy (`node10`) module resolution, so a missing or mis-mapped `.d.ts`
+ *      (e.g. the bundled `@sentix-ai/*` declarations) fails here, not in a customer's editor.
+ *
+ * Why a script and not just `npm pack --dry-run`: a dry run cannot catch a broken install — the
+ * failure this guards against is "published fine, `Cannot find package '@sentix-ai/types'` on the
+ * customer's machine".
+ *
+ * Needs network access (step 3 installs `ai` and `zod` from the registry). Zero dependencies.
+ * Usage: `node scripts/verify-package.mjs` (or `npm run release:verify` from the repo root,
+ * which builds first).
+ */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
+const apiDir = join(repoRoot, "apps/api");
+const workDir = mkdtempSync(join(tmpdir(), "sentix-ai-verify-"));
+
+/** Collected failures — reported together so one run shows everything that is wrong. */
+const failures = [];
+/** Records a failed expectation without aborting, so later checks still run. */
+function expect(condition, message) {
+  if (!condition) failures.push(message);
+}
+
+/** Runs a command and returns trimmed stdout; stderr is inherited so npm errors stay visible. */
+function run(cmd, args, cwd) {
+  return execFileSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
+}
+
+try {
+  // ── 1. Pack (real prepack/postpack hooks run here) ───────────────────────────────────────
+  const packDir = join(workDir, "pack");
+  mkdirSync(packDir);
+  const tarball = join(packDir, run("npm", ["pack", "--silent", "--pack-destination", packDir], apiDir).split("\n").pop());
+
+  // ── 2. Inspect the tarball contents ──────────────────────────────────────────────────────
+  const files = run("tar", ["tzf", tarball]).split("\n").map((f) => f.replace(/^package\//, ""));
+  const has = (path) => files.includes(path);
+  for (const required of [
+    "package.json",
+    "LICENSE",
+    "README.md",
+    "NOTICE",
+    "dist/index.js",
+    "dist/guided-server.js",
+    "dist/types.js",
+    "dist/protocol.js",
+    "dist/chatbot.js",
+    "dist/chatbot.js.sri",
+    "node_modules/@sentix-ai/protocol/package.json",
+    "node_modules/@sentix-ai/protocol/dist/index.js",
+    "node_modules/@sentix-ai/types/package.json",
+    "node_modules/@sentix-ai/types/dist/index.js",
+  ]) {
+    expect(has(required), `tarball is missing ${required}`);
+  }
+  const leaked = files.filter((f) => /\.test\.(js|d\.ts)/.test(f) || /^dist\/dev-/.test(f));
+  expect(leaked.length === 0, `tarball contains tests / dev fixtures: ${leaked.slice(0, 5).join(", ")}`);
+
+  // ── 3. Install into a clean consumer project and import every entry point ────────────────
+  const consumer = join(workDir, "consumer");
+  mkdirSync(consumer);
+  writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }));
+  run("npm", ["install", "--silent", "--no-audit", "--no-fund", tarball], consumer);
+  writeFileSync(
+    join(consumer, "check.mjs"),
+    `import { createChatbotServer } from "sentix-ai";
+import { createGuidedServer } from "sentix-ai/guided";
+import { defineTool } from "sentix-ai/types";
+import * as protocol from "sentix-ai/protocol";
+const ok = [createChatbotServer, createGuidedServer, defineTool].every((f) => typeof f === "function");
+console.log(JSON.stringify({ ok, protocolExports: Object.keys(protocol).length }));
+`,
+  );
+  const result = JSON.parse(run("node", ["check.mjs"], consumer));
+  expect(result.ok === true, "a public entry point did not export the expected function");
+  expect(result.protocolExports > 0, "sentix-ai/protocol exported nothing");
+
+  // ── 4. Type-check as a TypeScript consumer, under both resolution modes ────────────────────
+  writeFileSync(
+    join(consumer, "check.ts"),
+    `import { createChatbotServer } from "sentix-ai";
+import { createGuidedServer } from "sentix-ai/guided";
+import { defineTool } from "sentix-ai/types";
+import type { ToolDefinition, Store, StorageAdaptor, GuidedFlow } from "sentix-ai/types";
+import type { ChatEvent } from "sentix-ai/protocol";
+export type Used = [typeof createChatbotServer, typeof createGuidedServer, typeof defineTool,
+  ToolDefinition, Store, StorageAdaptor, GuidedFlow, ChatEvent];
+`,
+  );
+  const tsc = join(repoRoot, "node_modules/typescript/bin/tsc");
+  for (const [module, moduleResolution] of [["NodeNext", "NodeNext"], ["CommonJS", "node10"]]) {
+    try {
+      execFileSync(
+        "node",
+        [tsc, "--noEmit", "--strict", "--esModuleInterop", "--skipLibCheck", "--target", "ES2022", "--module", module,
+         "--moduleResolution", moduleResolution, "--types", "node", "--typeRoots", join(repoRoot, "node_modules/@types"),
+         "check.ts"],
+        { cwd: consumer, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      );
+    } catch (error) {
+      failures.push(`TypeScript consumer check failed (moduleResolution ${moduleResolution}):\n${String(error.stdout ?? error.message).split("\n").slice(0, 8).join("\n")}`);
+    }
+  }
+
+  const installed = JSON.parse(readFileSync(join(consumer, "node_modules/sentix-ai/package.json"), "utf8"));
+  console.log(`verified ${installed.name}@${installed.version}: ${files.length} files in tarball`);
+} finally {
+  rmSync(workDir, { recursive: true, force: true });
+}
+
+if (failures.length > 0) {
+  console.error(`\nrelease:verify FAILED:\n - ${failures.join("\n - ")}`);
+  process.exit(1);
+}
+console.log("release:verify passed");

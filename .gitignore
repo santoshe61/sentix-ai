@@ -1,0 +1,16 @@
+node_modules/
+dist/
+apps/api/docs/
+*.tsbuildinfo
+.DS_Store
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+.turbo/
+.chatbot/
+.env
+apps/api/LICENSE
+apps/api/README.md
+apps/api/NOTICE
+plans
+plan
+CLAUDE.local.md
