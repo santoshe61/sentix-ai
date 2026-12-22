@@ -10,7 +10,8 @@
  *   2. Lists the tarball and asserts: required files present, no compiled tests / dev fixtures,
  *      and both bundled workspace packages inside.
  *   3. Installs the tarball into an empty consumer project and imports every public entry point
- *      (`.`, `./guided`, `./types`, `./protocol`) the way a customer's code would.
+ *      (`.`, `./guided`, `./types`, `./protocol`) the way a customer's code would: first the
+ *      guided/types/protocol entries with no `ai`/`zod` present, then `.` after installing them.
  *   4. Type-checks a small TypeScript file against those entry points under both modern
  *      (`NodeNext`) and legacy (`node10`) module resolution, so a missing or mis-mapped `.d.ts`
  *      (e.g. the bundled `@sentix-ai/*` declarations) fails here, not in a customer's editor.
@@ -19,12 +20,12 @@
  * failure this guards against is "published fine, `Cannot find package '@sentix-ai/types'` on the
  * customer's machine".
  *
- * Needs network access (step 3 installs `ai` and `zod` from the registry). Zero dependencies.
+ * Needs network access (step 3 installs the tarball and then `ai` and `zod` from the registry). Zero dependencies.
  * Usage: `node scripts/verify-package.mjs` (or `npm run release:verify` from the repo root,
  * which builds first).
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,6 +66,8 @@ try {
     "dist/protocol.js",
     "dist/chatbot.js",
     "dist/chatbot.js.sri",
+    "dist/chatbot.min.js",
+    "dist/chatbot.min.js.sri",
     "node_modules/@sentix-ai/protocol/package.json",
     "node_modules/@sentix-ai/protocol/dist/index.js",
     "node_modules/@sentix-ai/types/package.json",
@@ -80,19 +83,39 @@ try {
   mkdirSync(consumer);
   writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "consumer", private: true, type: "module" }));
   run("npm", ["install", "--silent", "--no-audit", "--no-fund", tarball], consumer);
+  // The guided entry point must work with NO model SDK installed: `ai` and `zod` are optional peer
+  // dependencies, so this clean install does not contain them (B12). Importing a guided server first
+  // proves that; importing `sentix-ai` itself comes after the two are installed, as an LLM-server
+  // customer would do.
+  writeFileSync(
+    join(consumer, "check-guided.mjs"),
+    `import { createGuidedServer } from "sentix-ai/guided";
+import { defineTool } from "sentix-ai/types";
+import * as protocol from "sentix-ai/protocol";
+console.log(JSON.stringify({ ok: [createGuidedServer, defineTool].every((f) => typeof f === "function"), protocolExports: Object.keys(protocol).length }));
+`,
+  );
+  const guided = JSON.parse(run("node", ["check-guided.mjs"], consumer));
+  expect(guided.ok === true, "the guided entry point did not export the expected function without ai/zod installed");
+  expect(guided.protocolExports > 0, "sentix-ai/protocol exported nothing");
+  expect(!existsSync(join(consumer, "node_modules/ai")), "a guided-only install pulled in `ai`; it must stay an optional peer dependency");
+
+  const apiPackage = JSON.parse(readFileSync(join(apiDir, "package.json"), "utf8"));
+  run(
+    "npm",
+    ["install", "--silent", "--no-audit", "--no-fund", `ai@${apiPackage.peerDependencies.ai}`, `zod@${apiPackage.peerDependencies.zod}`],
+    consumer,
+  );
   writeFileSync(
     join(consumer, "check.mjs"),
     `import { createChatbotServer } from "sentix-ai";
 import { createGuidedServer } from "sentix-ai/guided";
 import { defineTool } from "sentix-ai/types";
-import * as protocol from "sentix-ai/protocol";
-const ok = [createChatbotServer, createGuidedServer, defineTool].every((f) => typeof f === "function");
-console.log(JSON.stringify({ ok, protocolExports: Object.keys(protocol).length }));
+console.log(JSON.stringify({ ok: [createChatbotServer, createGuidedServer, defineTool].every((f) => typeof f === "function") }));
 `,
   );
   const result = JSON.parse(run("node", ["check.mjs"], consumer));
   expect(result.ok === true, "a public entry point did not export the expected function");
-  expect(result.protocolExports > 0, "sentix-ai/protocol exported nothing");
 
   // ── 4. Type-check as a TypeScript consumer, under both resolution modes ────────────────────
   writeFileSync(

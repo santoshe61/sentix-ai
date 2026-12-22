@@ -16,7 +16,13 @@ export interface WhatsAppInboundMessage {
   from: string;
   /** Meta sends this as a Unix-seconds string. */
   timestampSeconds: string;
+  /** The words of the message: the typed text, the caption of a media message, or the visible
+   *  title of the button or list row the visitor tapped. */
   text?: string;
+  /** Set when the visitor tapped a reply button or list row: the `id` we put on that option when
+   *  we sent it, which is the option's `value`. Lets a guided flow match the tap exactly instead
+   *  of guessing from the title. */
+  selectionValue?: string;
   media?: { id: string; mimeType: string; filename?: string };
 }
 
@@ -71,13 +77,35 @@ function parseOneMessage(raw: Record<string, unknown>): WhatsAppInboundMessage |
     const mimeType = mediaObj?.mime_type;
     if (typeof id !== "string" || typeof mimeType !== "string") return undefined;
     const filename = typeof mediaObj?.filename === "string" ? (mediaObj.filename as string) : undefined;
-    return { waMessageId, from, timestampSeconds, media: { id, mimeType, filename } };
+    // A caption is what the visitor typed alongside the file ("this is my invoice"). Without it
+    // the model would get the file and none of the words that explain it. Only images, videos and
+    // documents can carry one; an empty caption is treated as none.
+    const caption = typeof mediaObj?.caption === "string" && mediaObj.caption !== "" ? (mediaObj.caption as string) : undefined;
+    return {
+      waMessageId,
+      from,
+      timestampSeconds,
+      ...(caption !== undefined ? { text: caption } : {}),
+      media: { id, mimeType, filename },
+    };
   }
 
-  // Every other type (location, contacts, interactive replies to a downgraded options block,
-  // reactions, ...) is a real, documented Meta message type this pass doesn't translate —
-  // dropped rather than guessed at, same "don't invent a shape" stance as web-channel.ts's own
-  // minimal structural validation.
+  // A tap on a reply button or a list row we sent for an `options` block. Meta delivers it as
+  // `type: "interactive"` with either a `button_reply` or a `list_reply`, each carrying the `id`
+  // and `title` we sent. The title becomes the message text (what the visitor saw and chose); the
+  // id is kept as the selection value, the same pair the web widget sends when an option is tapped.
+  if (type === "interactive") {
+    const interactive = raw.interactive as Record<string, unknown> | undefined;
+    const reply = (interactive?.button_reply ?? interactive?.list_reply) as Record<string, unknown> | undefined;
+    const id = reply?.id;
+    const title = reply?.title;
+    if (typeof id !== "string" || typeof title !== "string") return undefined;
+    return { waMessageId, from, timestampSeconds, text: title, selectionValue: id };
+  }
+
+  // Every other type (location, contacts, reactions, ...) is a real, documented Meta message type
+  // this pass doesn't translate — dropped rather than guessed at, same "don't invent a shape"
+  // stance as web-channel.ts's own minimal structural validation.
   return undefined;
 }
 
@@ -133,7 +161,12 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
     return {
       conversationId: input.conversationId,
       turnId: input.turnId,
-      message: { content: input.message.text ?? "", source: "user" },
+      message: {
+        content: input.message.text ?? "",
+        source: "user",
+        // Only for a button or list tap, so typed text keeps the plain shape it always had.
+        ...(input.message.selectionValue !== undefined ? { selection: { value: input.message.selectionValue } } : {}),
+      },
       token: input.token,
       attachments: input.attachment ? [input.attachment] : undefined,
     };

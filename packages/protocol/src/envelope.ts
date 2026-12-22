@@ -49,6 +49,14 @@ export interface ToolResultEvent {
 export interface UiEvent {
   type: "ui";
   block: UiBlock;
+  /**
+   * Same contract as `TextEvent.signed`: present only in client-held-history mode, and only for
+   * a block the model needs to remember (a question, an offered file or link). It signs a short
+   * plain-text description of the block, so the model still knows on the next turn what a bare
+   * answer such as `560001` was answering. The client holds it verbatim and resends it in
+   * `transcriptSoFar`. Additive: a widget that ignores it just loses that memory.
+   */
+  signed?: SignedMessage;
 }
 
 export interface AuthenticationEvent {

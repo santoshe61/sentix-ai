@@ -84,7 +84,10 @@ export function buildSystemPrompt(params: {
     "When a tool's result includes a structured UI element for the user (a question, a form, " +
       "or a downloadable file), do not restate its content in your own reply — the interface " +
       "renders it directly. Wait for the user's response before continuing, unless a specific " +
-      "tool's own guidance below says otherwise.",
+      "tool's own guidance below says otherwise. Earlier turns may contain a bracketed note " +
+      "such as [Asked the visitor: ...], which records what the interface showed. Use it to " +
+      "understand the user's next message (for example, which question a bare number answers). " +
+      "Never write such a note yourself.",
   ];
 
   if (params.topicScope) {
