@@ -30,8 +30,8 @@ jobs:
       pull-requests: write   # open the "Version Packages" pull request
       id-token: write        # npm provenance (a signed statement of what built the tarball)
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -52,4 +52,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # setup-node (registry-url above) writes its own npm config that reads NODE_AUTH_TOKEN
+          # and tells npm to use it instead of ~/.npmrc. Without this line it holds a placeholder
+          # token and `npm publish` fails with an auth error, even when NPM_TOKEN is set.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: "true"
