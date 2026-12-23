@@ -1,6 +1,6 @@
 {
   "name": "sentix-ai",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "An extensible chatbot that answers from rules, from AI when it scales, and from a human when it matters. Self-hosted for Node: createChatbotServer() (AI agent runtime, tools, Web + WhatsApp channels, content moderation), an LLM-free guided mode (createGuidedServer from sentix-ai/guided), and the chat widget as dist/chatbot.js for the npm CDN.",
   "keywords": [
     "agent",
@@ -90,8 +90,8 @@
     "postpack": "node ../../scripts/package-widget.mjs --cleanup"
   },
   "dependencies": {
-    "@sentix-ai/protocol": "0.0.1",
-    "@sentix-ai/types": "0.0.1"
+    "@sentix-ai/protocol": "0.0.2",
+    "@sentix-ai/types": "0.0.2"
   },
   "peerDependencies": {
     "ai": "^7.0.84",
