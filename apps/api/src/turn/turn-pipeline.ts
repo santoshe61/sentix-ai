@@ -24,7 +24,7 @@ import type {
 import type { LanguageModel } from "ai";
 import { describeUiBlockForHistory } from "./ui-history.js";
 import { checkPendingAnswer, isQuestionBlock, rememberQuestion } from "./pending-question.js";
-import { textWithReplyContext } from "./reply-context.js";
+import { textWithForm, textWithReplyContext } from "./reply-context.js";
 import { mapHistoryToModelMessages, runTurn } from "../agent-runtime/run-turn.js";
 import { buildProcessAttachmentTool } from "../agent-runtime/process-attachment-tool.js";
 import { buildRequestOriginalAttachmentTool } from "../agent-runtime/request-original-attachment-tool.js";
@@ -298,7 +298,9 @@ export async function runTurnPipeline<TAuthUser>(
       await seedMessageSequence(deps.store, request.conversationId, maxStoredSequence);
       await deps.storageAdaptor.saveMessage(request.conversationId, {
         role: "user",
-        content: request.message.content,
+        // A shared place or a submitted form is part of what the user said, so the stored history
+        // (and with it every later turn) keeps it, written the same way the model saw it this turn.
+        content: textWithForm(request.message),
         turnId: request.turnId,
         sequence: await deps.store.incr(`messageSequence:${request.conversationId}`, COUNTER_TTL_SECONDS),
       });

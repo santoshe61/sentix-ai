@@ -1,5 +1,5 @@
 import type { ConversationId, TurnId, TurnSequence, ToolCallId } from "./identifiers.js";
-import type { UiBlock } from "./ui-schema.js";
+import type { FormAnswer, LocationAnswer, UiBlock } from "./ui-schema.js";
 import type { ChatError } from "./error.js";
 import type { SignedMessage } from "./transcript.js";
 
@@ -131,6 +131,21 @@ export interface UserMessage {
    * message itself. A guided server ignores it. Additive: an old server ignores it too.
    */
   replyTo?: { content: string };
+  /**
+   * The place the user shared, as the answer to a `location_request` block (or sent on its own,
+   * for instance a WhatsApp location message nobody asked for). `content` carries only a short
+   * readable note, never the coordinates: a server builds the line the model sees from this
+   * field (after checking it), so the numbers a client typed into `content` are never trusted.
+   * Personal data: kept out of logs and events. Additive: an old server ignores it.
+   */
+  location?: LocationAnswer;
+  /**
+   * The answers of a `form` block, by field key. `content` carries only a short readable note; a
+   * server builds the line the model sees from this field (after checking it against the form it
+   * sent), so values a client typed into `content` are never trusted. Personal data: kept out of
+   * logs and events. Additive: an old server ignores it.
+   */
+  form?: FormAnswer;
 }
 
 /** Reserved `selection.value` a widget sends (with `features.startOnOpen`) to open a guided

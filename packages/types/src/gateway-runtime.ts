@@ -34,7 +34,7 @@ export interface ExecutionGateway<TAuthUser = unknown> {
   validateOutput(tool: ToolDefinition, output: unknown): void;
   /**
    * Pulls a `UiBlock` out of tool output, if the tool posed one. Convention: a tool that wants
-   * to hand back a structured question (`text_input`/`options`/`attachment_request`) or a file
+   * to hand back a structured question (`text_input`/`options`/`attachment_request`/`location_request`/`form`) or a file
    * (`download_artifact`) includes a `ui` property on its returned object — `{ ui: <UiBlock>,
    * ...anything else the tool normally returns }` — documented on `ToolDefinition.execute`.
    *

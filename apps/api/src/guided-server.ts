@@ -1,5 +1,5 @@
 import type { RequestListener } from "node:http";
-import { estimateTokens, type ChatEvent, type HandshakeInfo, type ChatTurnRequest, type ChatStreamMessage } from "@sentix-ai/protocol";
+import { estimateTokens, isLocationAnswer, type ChatEvent, type HandshakeInfo, type ChatTurnRequest, type ChatStreamMessage } from "@sentix-ai/protocol";
 import type { AttachmentInput, ChatbotServer, GuidedFile, GuidedServerConfig, Store } from "@sentix-ai/types";
 import { TieredStore } from "./store/tiered-store.js";
 import { ServerEventBus } from "./server-event-bus.js";
@@ -41,6 +41,7 @@ export type {
   IntentCandidate,
   IntentMatch,
   IntentMatcher,
+  LocateNode,
   MessageNode,
 } from "@sentix-ai/types";
 
@@ -217,6 +218,9 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
           turnId: request.turnId,
           text: message.content,
           selectionValue: selection?.value,
+          // Only a well-formed place is handed on; anything else counts as "no location shared",
+          // which a `locate` node then refuses with its normal "ask again".
+          ...(isLocationAnswer(message.location) ? { location: message.location } : {}),
           authUser,
           locale: request.locale,
           files,

@@ -227,6 +227,20 @@ export const WIDGET_STYLES = `
 .cb-card-submit-wide { margin-top: 8px; width: 100%; padding: 8px; border-radius: 8px; color: white; font-size: 12.5px; font-weight: 600; text-align: center; }
 .cb-card-submit-wide:hover { filter: brightness(1.05); }
 .cb-card-submit-wide:active { filter: brightness(0.95); }
+.cb-card-submit-wide:disabled { opacity: .4; cursor: default; filter: none; }
+
+/* form block: several questions, one Submit */
+.cb-form { display: flex; flex-direction: column; gap: 10px; }
+.cb-form-field { display: flex; flex-direction: column; gap: 4px; }
+.cb-form-field-label { font-size: 12px; font-weight: 600; color: var(--cb-text); }
+.cb-form-control { display: flex; align-items: center; background: var(--cb-surface-muted); border-radius: 8px; padding: 7px 10px; }
+.cb-form-choices { display: flex; flex-direction: column; gap: 4px; }
+.cb-form-choice { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--cb-text); cursor: pointer; }
+.cb-form-choice input { margin-top: 2px; accent-color: var(--cb-text); }
+.cb-form-error { font-size: 11px; color: oklch(58% 0.2 25); }
+.cb-form-note { font-size: 12px; color: var(--cb-text-muted); }
+.cb-form-answers { display: flex; flex-direction: column; gap: 4px; background: var(--cb-surface-muted); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; color: var(--cb-text); }
+.cb-form-answer-label { color: var(--cb-text-muted); }
 
 .cb-download-card { display: flex; align-items: center; gap: 10px; text-decoration: none; color: inherit; }
 .cb-download-info { min-width: 0; }

@@ -167,7 +167,13 @@ export interface ChatbotConfigOptions {
      *  `configErrorMessage` (shown when `connection.apiUrl` is empty), `linkButtonBlocked`
      *  (shown instead of a link button whose URL the widget refuses to open),
      *  `combineNonImage` / `combineTooLarge` (client-side refusals for an image-combining
-     *  file request). Unrecognized keys are simply unused, not an
+     *  file request), and the location card's `locationShare`, `locationFinding`,
+     *  `locationFound`, `locationSend`, `locationRetry`, `locationSkip`, `locationSharedText`
+     *  (also the text of the visitor's own bubble), `locationAddressPlaceholder`,
+     *  `locationDenied`, `locationUnavailable`, `locationTimeout` and `locationUnsupported`, and
+     *  the form card's `formSubmit`, `formSkip`, `formSubmittedText` (also the text of the
+     *  visitor's own bubble) and `formWhatsAppOnly`.
+     *  Unrecognized keys are simply unused, not an
      *  error, so this stays additive as more widget copy becomes overridable. */
     strings?: Record<string, string>;
   };

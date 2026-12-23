@@ -8,7 +8,11 @@ import {
   validateAnswer,
   type AttachmentRequestBlock,
   type DownloadArtifactBlock,
+  type FormAnswer,
+  type FormBlock,
   type LinkButtonBlock,
+  type LocationAnswer,
+  type LocationRequestBlock,
   type OptionsBlock,
   type TextInputBlock,
 } from "@sentix-ai/protocol";
@@ -20,6 +24,8 @@ import { safeLinkUrl } from "../link-url.js";
 import { ChatBubbleIcon, CheckIcon, CloseIcon, DownloadIcon } from "./icons.js";
 import { FormattedText } from "./FormattedText.js";
 import { SelectCard } from "./SelectInput.js";
+import { LocationCard } from "./LocationCard.js";
+import { FormCard } from "./FormCard.js";
 
 interface MessageItemProps {
   item: TranscriptItem;
@@ -216,6 +222,36 @@ function UiBlockCard({
             const fileNames = files.map((f) => f.file.name);
             onAnswerBlock(item.id, fileNames, fileNames.join(", "), files);
           }}
+        />
+      );
+    }
+
+    case "location_request": {
+      const b = block as LocationRequestBlock;
+      return (
+        <LocationCard
+          block={b}
+          answer={answer as LocationAnswer | string | undefined}
+          locked={locked}
+          primaryColor={primaryColor}
+          strings={strings}
+          // A place, a typed address (a string), or nothing (the question was skipped).
+          onSubmit={(value, displayText) => onAnswerBlock(item.id, value, displayText)}
+        />
+      );
+    }
+
+    case "form": {
+      const b = block as FormBlock;
+      return (
+        <FormCard
+          block={b}
+          answer={answer as FormAnswer | undefined}
+          locked={locked}
+          primaryColor={primaryColor}
+          strings={strings}
+          // Every field's answer by key, or nothing (an optional form that was skipped).
+          onSubmit={(value, displayText) => onAnswerBlock(item.id, value, displayText)}
         />
       );
     }

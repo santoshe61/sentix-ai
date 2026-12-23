@@ -1,4 +1,4 @@
-import type { ChatError, Validations } from "@sentix-ai/protocol";
+import type { ChatError, FormAnswer, LocationAnswer, Validations } from "@sentix-ai/protocol";
 
 /** Which kind of question a `ui` block represents, collapsed from the wire-level block shape —
  *  see `FormEvent`'s doc comment for the exact collapsing rules. Shared between `FormEvent`'s
@@ -16,7 +16,9 @@ export type FormAnswerType =
   | "month"
   | "week"
   | "slider"
-  | "file";
+  | "file"
+  | "location"
+  | "form";
 
 /**
  * The constraints a `"asked"`-stage `FormEvent` carries — everything a custom validator would
@@ -65,10 +67,11 @@ export interface WidgetEventMap {
    *   the server checks the answer again whatever a listener did. A listener that throws is
    *   logged and skipped.
    *
-   * `type` collapses every `TextInputBlock.inputType` onto one of `FormAnswerType`'s thirteen
-   * values (`"multiline"`/text-or-undefined → `"text"`; `"tel"`/`"mobile"` → `"phone"`; `"range"`
-   * → `"slider"`) and every `OptionsBlock` onto `"select"`/`"multi-select"` per its own
-   * `multiple` flag — identically for both stages. `query` is the block's own `label`, i.e. the
+   * `type` collapses every `TextInputBlock.inputType` onto one of `FormAnswerType`'s values
+   * (`"multiline"`/text-or-undefined → `"text"`; `"tel"`/`"mobile"` → `"phone"`; `"range"`
+   * → `"slider"`), every `OptionsBlock` onto `"select"`/`"multi-select"` per its own
+   * `multiple` flag, a `location_request` block onto `"location"` and a `form` block onto
+   * `"form"` — identically for both stages. `query` is the block's own `label`, i.e. the
    * actual question the agent asked (`"What's your preferred visit date?"`, not `"Preferred
    * date"`'s field name) — also identical for both stages, so a listener can correlate an
    * `"asked"` and its later `"answered"` by `query` (plus arrival order) without a shared id.
@@ -88,6 +91,17 @@ export interface WidgetEventMap {
          *  their names). Replace the array to send other files, for example ones compressed by
          *  your own code. The widget still applies its own compression and `combine` on top. */
         files?: File[];
+        /** `"location"` answers only: the place the user shared, exactly as the browser gave it
+         *  (`value` is a short readable note such as "Shared location", never the coordinates).
+         *  Replace it to send another place, for example one snapped to a service area. Absent
+         *  when the user skipped an optional question or typed an address instead. A replacement
+         *  that is not a valid place is dropped. Personal data: handle it as such. */
+        location?: LocationAnswer;
+        /** `"form"` answers only: every field's answer by its `key` (`value` is a short readable
+         *  note, never the answers). Replace it to send other answers; a replacement that breaks
+         *  the form's rules is dropped. Absent when the user skipped an optional form. Personal
+         *  data: handle it as such. */
+        form?: FormAnswer;
       };
   ToolEvent: { toolCallId: string; name: string };
   ToolResultEvent: { toolCallId: string; output: unknown };

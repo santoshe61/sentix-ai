@@ -20,7 +20,8 @@ caller wants free-form answers or tool calling, that is `createChatbotServer`, n
    short label, an optional one-line description (shown muted under the label), and a few
    keywords visitors might type instead of tapping (`phrases`).
 2. **For each branch, how does it end?** Information only (an `end` node), a question to answer
-   (`ask`), files to collect (`attach`), or something to run against the caller's own system
+   (`ask`), files to collect (`attach`), a place to share (`locate`, saved as
+   `{ latitude, longitude }` in `ctx.fields`), or something to run against the caller's own system
    (`action`)?
 3. **Which branches need a login?** (`requiresAuth: true`.) If any, the flow needs
    `authRequired: { text, linkLabel, linkUrl }`, and the deployment needs a `verifyAuth` that

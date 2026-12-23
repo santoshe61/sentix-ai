@@ -1,4 +1,15 @@
-import { describeAccept, mimeMatchesAccept, type AttachmentRequestBlock, type OptionsBlock, type TextInputBlock, type UiBlock } from "@sentix-ai/protocol";
+import {
+  describeAccept,
+  mimeMatchesAccept,
+  type AttachmentRequestBlock,
+  type FormAnswer,
+  type FormBlock,
+  type LocationAnswer,
+  type LocationRequestBlock,
+  type OptionsBlock,
+  type TextInputBlock,
+  type UiBlock,
+} from "@sentix-ai/protocol";
 
 /**
  * Pure helpers that decide how a question is SHOWN on WhatsApp and how a reply to it is READ.
@@ -11,6 +22,9 @@ import { describeAccept, mimeMatchesAccept, type AttachmentRequestBlock, type Op
  * The words below are fixed English. Guided-mode strings are translatable through
  * `GuidedServerConfig.strings`, but WhatsApp wording is deliberately not another config surface.
  */
+
+/** The Graph API version every Meta call (messages, media, Flows) is made against. */
+export const GRAPH_API_VERSION = "v20.0";
 
 /** The fixed words WhatsApp messages use. Exported so tests and docs quote the real text. */
 export const WHATSAPP_WORDS = {
@@ -107,6 +121,18 @@ export function attachmentRequestText(block: AttachmentRequestBlock): string {
   return parts.join("\n");
 }
 
+/**
+ * The text sent with a `location_request`: the label and how to get out. Meta draws its own
+ * "Send location" button under the message, so nothing needs to say how to share. A visitor who
+ * would rather type an address can just do so; in LLM mode that is read as an ordinary message.
+ *
+ * @param block - The question.
+ * @returns The message body.
+ */
+export function locationRequestText(block: LocationRequestBlock): string {
+  return `${block.label}\n${exitHint(block.required !== false)}`;
+}
+
 /** "Reply cancel to stop." or "Optional: reply skip to skip, or cancel to stop." */
 function exitHint(required: boolean): string {
   return required
@@ -131,22 +157,36 @@ function describeTextFormat(block: TextInputBlock): string {
 }
 
 /** The block kinds that ask the visitor for something (the same set the server remembers). */
-export type QuestionBlock = TextInputBlock | OptionsBlock | AttachmentRequestBlock;
+export type QuestionBlock = TextInputBlock | OptionsBlock | AttachmentRequestBlock | LocationRequestBlock | FormBlock;
 
 /**
  * Narrows a `ui` block to a question we should remember as waiting for an answer.
  *
  * @param block - Any block.
- * @returns True for `text_input`, `options` and `attachment_request`.
+ * @returns True for `text_input`, `options`, `attachment_request`, `location_request` and `form`.
  */
 export function isQuestion(block: UiBlock): block is QuestionBlock {
-  return block.kind === "text_input" || block.kind === "options" || block.kind === "attachment_request";
+  return (
+    block.kind === "text_input" ||
+    block.kind === "options" ||
+    block.kind === "attachment_request" ||
+    block.kind === "location_request" ||
+    block.kind === "form"
+  );
 }
 
 /** The ways one inbound message can be read against the question that is waiting. */
 export type InterpretedReply =
-  /** Run a turn with this message. `answer` marks it as the answer to the waiting question. */
-  | { kind: "turn"; content: string; selection?: { value: string | string[] }; answer: boolean }
+  /** Run a turn with this message. `answer` marks it as the answer to the waiting question.
+   *  `location` is the place the visitor shared, when the message was a location. */
+  | {
+      kind: "turn";
+      content: string;
+      selection?: { value: string | string[] };
+      location?: LocationAnswer;
+      form?: FormAnswer;
+      answer: boolean;
+    }
   /** Forget the waiting question; no answer was given. */
   | { kind: "cancel" }
   /** Say `message` and run no turn (a file nobody asked for, a sticker, a wrong file type). */
@@ -161,6 +201,10 @@ export interface ReplyInput {
   /** Set when the message carries a file. `type` is WhatsApp's own message type ("image",
    *  "document", "audio", "video" or "sticker"). */
   media?: { mimeType: string; type?: string };
+  /** Set when the message is a WhatsApp location (a shared place). Already range-checked. */
+  location?: LocationAnswer;
+  /** Set when the message is a submitted WhatsApp Flow: its answers by field name. */
+  form?: FormAnswer;
 }
 
 /**
@@ -174,6 +218,10 @@ export interface ReplyInput {
  *   the server refuses it with the reason. Other text is a normal message, not an answer.
  * - Text input: any typed text is the answer.
  * - Attachment request: a file of an accepted type is the answer; one of another type is refused.
+ * - A shared location answers a waiting location request; otherwise it is a normal message that
+ *   carries the place. Typed words under a location request are a normal message (an address).
+ * - A submitted Flow answers a waiting form (`message.form`); typed words under a form are a normal
+ *   message, and "skip" (when the form is optional) and "cancel" work as for other questions.
  * - A file with no attachment request waiting is refused, and a sticker never counts.
  * - Anything else is a normal message.
  *
@@ -184,6 +232,20 @@ export interface ReplyInput {
 export function interpretReply(input: ReplyInput, pending: QuestionBlock | undefined): InterpretedReply {
   const text = input.text?.trim() ?? "";
   const word = text.toLowerCase();
+
+  // A shared place is never text and never a file. It answers a waiting location request; sent
+  // with nothing asked (or while another kind of question waits) it is an ordinary message that
+  // carries the place, which an LLM server can use and a guided one simply does not match.
+  if (input.location) {
+    return { kind: "turn", content: text, location: input.location, answer: pending?.kind === "location_request" };
+  }
+
+  // A submitted Flow is structured answers, never text. It answers a waiting form; with none
+  // waiting (the form expired, or an old Flow was opened again) it is still passed on, as an
+  // ordinary message the server does not hold to any rules.
+  if (input.form) {
+    return { kind: "turn", content: "", form: input.form, answer: pending?.kind === "form" };
+  }
 
   if (input.media) {
     if (input.media.type === "sticker") return { kind: "refuse", message: WHATSAPP_WORDS.noStickers };

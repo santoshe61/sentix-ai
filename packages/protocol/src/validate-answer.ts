@@ -1,13 +1,20 @@
-import type {
-  AttachmentRequestBlock,
-  OptionsBlock,
-  TextInputBlock,
-  UiBlock,
-  Validations,
+import {
+  MAX_FORM_FIELDS,
+  MAX_LOCATION_TEXT_LENGTH,
+  type AttachmentRequestBlock,
+  type FormAnswer,
+  type FormBlock,
+  type LocationAnswer,
+  type LocationRequestBlock,
+  type OptionsBlock,
+  type TextInputBlock,
+  type UiBlock,
+  type Validations,
 } from "./ui-schema.js";
 
 /**
- * One shared answer check for every input block (`text_input`, `options`, `attachment_request`).
+ * One shared answer check for every input block (`text_input`, `options`, `attachment_request`,
+ * `location_request`).
  *
  * Why it lives in the protocol package: the same rules must run in three places and give the same
  * verdict in each. The widget uses it to keep Submit disabled until the answer is valid, a guided
@@ -85,7 +92,8 @@ export function effectiveTextValidations(inputType: TextInputBlock["inputType"],
  *   sent, never rules a client reports, or the check proves nothing.
  * @param value - The answer. A string or number for `text_input`; a string, or an array of
  *   strings when the block is `multiple`, for `options`; an array of `{ size }` files for
- *   `attachment_request`. `undefined`/`null` mean "nothing was answered".
+ *   `attachment_request`; a `LocationAnswer` for `location_request`. `undefined`/`null` mean
+ *   "nothing was answered".
  * @returns `null` when the answer passes (or the block is not an input, so there is nothing to
  *   check), otherwise the first rule it breaks.
  */
@@ -97,6 +105,10 @@ export function validateAnswer(block: UiBlock, value: unknown): AnswerIssue | nu
       return validateOptions(block as OptionsBlock, value);
     case "attachment_request":
       return validateFiles(block as AttachmentRequestBlock, value);
+    case "location_request":
+      return validateLocation(block as LocationRequestBlock, value);
+    case "form":
+      return validateForm(block as FormBlock, value);
     default:
       // Links, downloads and unknown kinds ask nothing of the user.
       return null;
@@ -247,6 +259,101 @@ function validateOptions(block: OptionsBlock, value: unknown): AnswerIssue | nul
     const max = asNumber(block.validations?.max);
     if (min !== undefined && picked.length < min) return issue("min", `Choose at least ${min}.`);
     if (max !== undefined && picked.length > max) return issue("max", `Choose at most ${max}.`);
+  }
+  return null;
+}
+
+/**
+ * True when `value` is a well-formed `LocationAnswer`: finite coordinates inside the valid ranges,
+ * and `name`/`address`, when present, strings no longer than `MAX_LOCATION_TEXT_LENGTH`. Shared by
+ * the answer check below, the web channel's request check and the engine, so every entry point
+ * reads a location the same way.
+ *
+ * @param value - Anything.
+ * @returns True when it can safely be used as a `LocationAnswer`.
+ */
+export function isLocationAnswer(value: unknown): value is LocationAnswer {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const v = value as Record<string, unknown>;
+  const text = (x: unknown): boolean => x === undefined || (typeof x === "string" && x.length <= MAX_LOCATION_TEXT_LENGTH);
+  return (
+    typeof v.latitude === "number" &&
+    Number.isFinite(v.latitude) &&
+    v.latitude >= -90 &&
+    v.latitude <= 90 &&
+    typeof v.longitude === "number" &&
+    Number.isFinite(v.longitude) &&
+    v.longitude >= -180 &&
+    v.longitude <= 180 &&
+    text(v.name) &&
+    text(v.address)
+  );
+}
+
+/** Checks a `location_request` answer: present (unless optional) and a well-formed place. */
+function validateLocation(block: LocationRequestBlock, value: unknown): AnswerIssue | null {
+  if (value === undefined || value === null) return block.required !== false ? issue("required", "Share a location.") : null;
+  if (!isLocationAnswer(value)) return issue("type", "That location is not valid.");
+  return null;
+}
+
+/** Most keys a `FormAnswer` may carry when the form's fields are not known (a form built in
+ *  Meta's own builder): generous for any real form, small enough to bound what is stored. */
+const MAX_FORM_ANSWER_KEYS = 100;
+/** Longest key of a `FormAnswer`, and most items of one array answer. */
+const MAX_FORM_KEY_LENGTH = 100;
+const MAX_FORM_ARRAY_ITEMS = 100;
+
+/**
+ * True when `value` has the shape of a `FormAnswer`: a plain object with a bounded number of
+ * short keys, each holding a string (at most `MAX_ANSWER_LENGTH` characters) or an array of such
+ * strings. It checks shape only; whether the answers pass the form's rules is `validateAnswer`.
+ *
+ * @param value - Anything.
+ * @returns True when it can safely be used as a `FormAnswer`.
+ */
+export function isFormAnswer(value: unknown): value is FormAnswer {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > MAX_FORM_ANSWER_KEYS) return false;
+  const isText = (x: unknown): boolean => typeof x === "string" && x.length <= MAX_ANSWER_LENGTH;
+  return entries.every(
+    ([key, v]) =>
+      key.length > 0 &&
+      key.length <= MAX_FORM_KEY_LENGTH &&
+      (isText(v) || (Array.isArray(v) && v.length <= MAX_FORM_ARRAY_ITEMS && v.every(isText))),
+  );
+}
+
+/**
+ * Checks a `form` answer. With `fields`, every field is checked against its own rules by the same
+ * function that checks a single question, so a field behaves exactly as it would on its own; the
+ * first problem is reported with the field's label in front, and a key that is not one of the
+ * fields is refused. A form with only a `flowId` has no fields to check against, so only the shape
+ * is checked.
+ */
+function validateForm(block: FormBlock, value: unknown): AnswerIssue | null {
+  const required = block.required !== false;
+  if (value === undefined || value === null) return required ? issue("required", "Fill in the form.") : null;
+  if (!isFormAnswer(value)) return issue("type", "That answer is not valid.");
+  const answers = value;
+  const fields = block.fields;
+  if (!fields || fields.length === 0) return null;
+  if (fields.length > MAX_FORM_FIELDS) return issue("type", "That form is not valid.");
+
+  // Only the form's own fields may be answered. An extra key is not something this form asked, and
+  // refusing it is what lets a server pass on exactly the checked answers and nothing else.
+  const known = new Set(fields.map((f) => f.key));
+  if (Object.keys(answers).some((key) => !known.has(key))) return issue("type", "That answer is not valid.");
+
+  // An optional form handed back completely blank counts as skipped, not as a pile of
+  // "required" complaints for fields the visitor never meant to fill.
+  const isBlankAnswer = (v: string | string[] | undefined): boolean => v === undefined || v === "" || (Array.isArray(v) && v.length === 0);
+  if (!required && fields.every((f) => isBlankAnswer(answers[f.key]))) return null;
+
+  for (const field of fields) {
+    const problem = validateAnswer(field, answers[field.key]);
+    if (problem) return issue(problem.code, `${field.label}: ${problem.message}`);
   }
   return null;
 }

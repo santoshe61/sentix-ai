@@ -360,6 +360,51 @@ describe("createWhatsAppHandler — answering a question", () => {
     assert.equal(seen[1]!.message.answer, undefined);
   });
 
+  it("a shared location answers a location request, and the place is passed as message.location", async () => {
+    const { fetchImpl, sent } = recordingFetch();
+    const { runTurn, seen } = scriptedTurns({ 0: { kind: "location_request", label: "Where should we deliver?" } });
+    const handler = createWhatsAppHandler({ whatsapp: CONFIG, store: new MemoryStore(), events: new ServerEventBus(), runTurn, fetchImpl });
+
+    await deliver(handler, [textMsg("m1", "I want a delivery")]);
+    assert.equal(sent[0]!.interactive.type, "location_request_message");
+
+    const place = { latitude: 12.97, longitude: 77.59, name: "Cafe Roma", address: "12 Main St" };
+    await deliver(handler, [{ id: "m2", from: "155", timestamp: "1", type: "location", location: place }]);
+    assert.deepEqual(seen[1]!.message.location, place);
+    assert.equal(seen[1]!.message.answer, true);
+    assert.equal(seen[1]!.message.content, "", "the coordinates travel in the field, never in the text");
+
+    // Once answered, a location sent on its own is a normal message that still carries the place.
+    await deliver(handler, [{ id: "m3", from: "155", timestamp: "1", type: "location", location: { latitude: 1, longitude: 2 } }]);
+    assert.deepEqual(seen[2]!.message.location, { latitude: 1, longitude: 2 });
+    assert.equal(seen[2]!.message.answer, undefined);
+  });
+
+  it("a typed address under a location request is a normal message, and the request is consumed", async () => {
+    const { fetchImpl } = recordingFetch();
+    const { runTurn, seen } = scriptedTurns({ 0: { kind: "location_request", label: "Where should we deliver?" } });
+    const handler = createWhatsAppHandler({ whatsapp: CONFIG, store: new MemoryStore(), events: new ServerEventBus(), runTurn, fetchImpl });
+    await deliver(handler, [textMsg("m1", "I want a delivery")]);
+    await deliver(handler, [textMsg("m2", "12 Main St, Bengaluru")]);
+    assert.equal(seen[1]!.message.content, "12 Main St, Bengaluru");
+    assert.equal(seen[1]!.message.answer, undefined);
+    assert.equal(seen[1]!.message.location, undefined);
+  });
+
+  it("a location is never written to the audit events, even when the turn fails", async () => {
+    const { fetchImpl } = recordingFetch();
+    const events = new ServerEventBus();
+    const audits: string[] = [];
+    events.on("audit", (payload) => audits.push(JSON.stringify(payload)));
+    const runTurn: Parameters<typeof createWhatsAppHandler>[0]["runTurn"] = async () => {
+      throw new Error("model exploded");
+    };
+    const handler = createWhatsAppHandler({ whatsapp: CONFIG, store: new MemoryStore(), events, runTurn, fetchImpl });
+    await deliver(handler, [{ id: "m1", from: "155", timestamp: "1", type: "location", location: { latitude: 12.97, longitude: 77.59 } }]);
+    assert.ok(audits.length > 0, "the failure was audited");
+    assert.equal(audits.some((a) => a.includes("12.97") || a.includes("77.59")), false);
+  });
+
   it("sends a turn's messages in the order the turn produced them", async () => {
     const { fetchImpl, sent } = recordingFetch();
     const runTurn: Parameters<typeof createWhatsAppHandler>[0]["runTurn"] = async (request, emit) => {
@@ -481,6 +526,164 @@ describe("createWhatsAppHandler — reply context", () => {
     await deliver(handler, [quoting("m2", "me@example.com", "wamid.out.1")]);
 
     assert.equal(seen[1]!.message.answer, true);
+  });
+});
+
+/**
+ * A `fetch` stand-in for the Flows tests: it tells the three kinds of Graph API call apart by URL.
+ * Flow creation answers with `createResponse` (a clean Flow by default), a Flow delete is noted, and
+ * message sends are recorded and answered with an id like Meta does. "Typing" calls are ignored.
+ */
+function flowFetch(createResponse: { status?: number; body?: unknown } = {}): {
+  fetchImpl: typeof fetch;
+  created: Array<Record<string, any>>;
+  deleted: string[];
+  sent: SentBody[];
+} {
+  const created: Array<Record<string, any>> = [];
+  const deleted: string[] = [];
+  const sent: SentBody[] = [];
+  const fetchImpl = (async (url: unknown, init?: RequestInit) => {
+    const target = String(url);
+    if (init?.method === "DELETE") {
+      deleted.push(target);
+      return new Response('{"success":true}', { status: 200 });
+    }
+    const body = JSON.parse(init?.body as string) as Record<string, any>;
+    if (target.endsWith("/flows")) {
+      created.push(body);
+      return new Response(JSON.stringify(createResponse.body ?? { id: `flow-${created.length}`, success: true, validation_errors: [] }), { status: createResponse.status ?? 200 });
+    }
+    if (body.status === "read") return new Response('{"success":true}', { status: 200 });
+    sent.push(body as SentBody);
+    return new Response(JSON.stringify({ messages: [{ id: `wamid.out.${sent.length}` }] }), { status: 200 });
+  }) as typeof fetch;
+  return { fetchImpl, created, deleted, sent };
+}
+
+/** A Flow submission as Meta delivers it: `response_json` is a JSON string. */
+const flowReplyMsg = (id: string, answers: Record<string, unknown>) => ({
+  id,
+  from: "155",
+  timestamp: "1",
+  type: "interactive",
+  interactive: { type: "nfm_reply", nfm_reply: { name: "flow", body: "Sent", response_json: JSON.stringify({ flow_token: "t", ...answers }) } },
+});
+
+const bookingForm = {
+  kind: "form",
+  label: "Book a visit",
+  cta: "Book now",
+  fields: [
+    { key: "email", kind: "text_input", label: "Your email", inputType: "email" },
+    { key: "plan", kind: "options", label: "Plan", options: [{ label: "Basic", value: "basic" }, { label: "Pro", value: "pro" }] },
+  ],
+};
+
+describe("createWhatsAppHandler — forms as WhatsApp Flows", () => {
+  const WITH_ACCOUNT: WhatsAppConfig = { ...CONFIG, businessAccountId: "waba-1" };
+
+  it("publishes the form as a Flow once, sends it as a flow message, and reuses it the next time", async () => {
+    const { fetchImpl, created, sent } = flowFetch();
+    const { runTurn } = scriptedTurns({ 0: bookingForm, 1: bookingForm });
+    const handler = createWhatsAppHandler({ whatsapp: WITH_ACCOUNT, store: new MemoryStore(), events: new ServerEventBus(), runTurn, fetchImpl });
+
+    await deliver(handler, [textMsg("m1", "I want to book")]);
+    assert.equal(created.length, 1, "one Flow was created");
+    assert.equal(created[0]!.publish, true);
+    assert.deepEqual(created[0]!.categories, ["OTHER"]);
+    const flowJson = JSON.parse(created[0]!.flow_json as string);
+    assert.equal(flowJson.screens[0].id, "FORM");
+
+    const message = sent[0]!;
+    assert.equal(message.interactive.type, "flow");
+    assert.equal(message.interactive.body.text, "Book a visit");
+    assert.equal(message.interactive.action.parameters.flow_id, "flow-1");
+    assert.equal(message.interactive.action.parameters.flow_cta, "Book now");
+    assert.equal(message.interactive.action.parameters.mode, "published");
+    assert.deepEqual(message.interactive.action.parameters.flow_action_payload, { screen: "FORM" });
+
+    // The same form again is the same Flow: nothing new is published.
+    await deliver(handler, [textMsg("m2", "again")]);
+    assert.equal(created.length, 1);
+    assert.equal(sent[1]!.interactive.action.parameters.flow_id, "flow-1");
+  });
+
+  it("takes a submitted Flow as the answer: structured, marked as an answer, never as text", async () => {
+    const { fetchImpl } = flowFetch();
+    const { runTurn, seen } = scriptedTurns({ 0: bookingForm });
+    const handler = createWhatsAppHandler({ whatsapp: WITH_ACCOUNT, store: new MemoryStore(), events: new ServerEventBus(), runTurn, fetchImpl });
+
+    await deliver(handler, [textMsg("m1", "I want to book")]);
+    await deliver(handler, [flowReplyMsg("m2", { email: "me@example.com", plan: "pro" })]);
+
+    assert.deepEqual(seen[1]!.message.form, { email: "me@example.com", plan: "pro" }, "Meta's own flow_token is dropped");
+    assert.equal(seen[1]!.message.answer, true);
+    assert.equal(seen[1]!.message.content, "");
+  });
+
+  it("words typed under a form are a normal message, and a Flow with no form waiting is not an answer", async () => {
+    const { fetchImpl } = flowFetch();
+    const { runTurn, seen } = scriptedTurns({ 0: bookingForm });
+    const handler = createWhatsAppHandler({ whatsapp: WITH_ACCOUNT, store: new MemoryStore(), events: new ServerEventBus(), runTurn, fetchImpl });
+
+    await deliver(handler, [textMsg("m1", "I want to book")]);
+    await deliver(handler, [textMsg("m2", "what does Pro include?")]);
+    assert.equal(seen[1]!.message.answer, undefined);
+    assert.equal(seen[1]!.message.form, undefined);
+
+    // The form was consumed by the typed message, so a late submission is not held to its rules.
+    await deliver(handler, [flowReplyMsg("m3", { email: "me@example.com" })]);
+    assert.deepEqual(seen[2]!.message.form, { email: "me@example.com" });
+    assert.equal(seen[2]!.message.answer, undefined);
+  });
+
+  it("sends a form with a flowId as that Flow, without publishing anything or naming a screen", async () => {
+    const { fetchImpl, created, sent } = flowFetch();
+    const { runTurn } = scriptedTurns({ 0: { kind: "form", label: "Quick survey", flowId: "999" } });
+    // No businessAccountId: a Flow built in Meta's builder needs no account id to be sent.
+    const handler = createWhatsAppHandler({ whatsapp: CONFIG, store: new MemoryStore(), events: new ServerEventBus(), runTurn, fetchImpl });
+
+    await deliver(handler, [textMsg("m1", "survey please")]);
+    assert.equal(created.length, 0);
+    assert.equal(sent[0]!.interactive.action.parameters.flow_id, "999");
+    assert.equal(sent[0]!.interactive.action.parameters.flow_cta, "Fill in the form");
+    assert.equal("flow_action_payload" in sent[0]!.interactive.action.parameters, false);
+  });
+
+  it("falls back to a plain list of questions, and audits why, when there is no businessAccountId", async () => {
+    const { fetchImpl, created, sent } = flowFetch();
+    const { runTurn } = scriptedTurns({ 0: bookingForm });
+    const events = new ServerEventBus();
+    const audits: string[] = [];
+    events.on("audit", (payload) => audits.push(payload.detail ?? ""));
+    const handler = createWhatsAppHandler({ whatsapp: CONFIG, store: new MemoryStore(), events, runTurn, fetchImpl });
+
+    await deliver(handler, [textMsg("m1", "I want to book")]);
+    assert.equal(created.length, 0);
+    assert.equal(sent[0]!.type, "text");
+    assert.match(sent[0]!.text.body, /Book a visit[\s\S]*- Your email[\s\S]*- Plan/);
+    assert.ok(audits.some((d) => d.includes("businessAccountId")), "the reason is visible to the developer");
+  });
+
+  it("deletes the draft, reports Meta's error and falls back when Meta rejects the Flow JSON", async () => {
+    const rejection = {
+      id: "flow-bad",
+      success: true,
+      validation_errors: [{ error: "INVALID_PROPERTY_VALUE", message: "Invalid value found for property 'type'.", pointers: [{ path: "screens[0].layout.children[0].type" }] }],
+    };
+    const { fetchImpl, deleted, sent } = flowFetch({ body: rejection });
+    const { runTurn } = scriptedTurns({ 0: bookingForm });
+    const events = new ServerEventBus();
+    const audits: string[] = [];
+    events.on("audit", (payload) => audits.push(payload.detail ?? ""));
+    const handler = createWhatsAppHandler({ whatsapp: WITH_ACCOUNT, store: new MemoryStore(), events, runTurn, fetchImpl });
+
+    await deliver(handler, [textMsg("m1", "I want to book")]);
+    assert.equal(deleted.length, 1, "the unusable draft is removed from the account");
+    assert.ok(deleted[0]!.endsWith("/flow-bad"));
+    assert.equal(sent[0]!.type, "text", "the visitor still gets the questions");
+    assert.ok(audits.some((d) => d.includes("Invalid value found for property 'type'.") && d.includes("screens[0].layout.children[0].type")));
   });
 });
 

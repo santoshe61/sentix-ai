@@ -49,6 +49,13 @@ export interface WhatsAppConfig {
    *  URL (`/{phoneNumberId}/messages`), not the customer-facing WhatsApp number itself. */
   phoneNumberId: string;
   /**
+   * The WhatsApp Business Account id (not the phone number id). Needed only to show a `form` block
+   * that has `fields` as a native WhatsApp Flow: the server creates and publishes the Flow in this
+   * account through Meta's Flows API. Without it such a form is sent as a plain list of questions;
+   * a form with a `flowId` (built in Meta's Flow builder) works without it.
+   */
+  businessAccountId?: string;
+  /**
    * Meta's webhook subscription handshake (a one-time `GET` with `hub.mode=subscribe` +
    * `hub.verify_token` + `hub.challenge`) checks this value against whatever the customer typed
    * into the Meta App Dashboard's "Verify Token" field when subscribing the webhook — an

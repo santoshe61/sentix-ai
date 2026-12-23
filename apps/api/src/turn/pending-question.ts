@@ -8,8 +8,8 @@ import {
 import type { Store } from "@sentix-ai/types";
 
 /**
- * Remembers, on the server, the last question card (`text_input`, `options` or
- * `attachment_request`) an LLM turn sent to a conversation, so the visitor's answer can be checked
+ * Remembers, on the server, the last question card (`text_input`, `options`,
+ * `attachment_request`, `location_request` or `form`) an LLM turn sent to a conversation, so the visitor's answer can be checked
  * against THAT card's rules before the model is called.
  *
  * Why the server keeps its own copy: the rules (`required`, `validations`, the offered options)
@@ -23,7 +23,7 @@ import type { Store } from "@sentix-ai/types";
  */
 
 /** Block kinds that ask the visitor for something and so can be answered. */
-const QUESTION_KINDS = new Set(["text_input", "options", "attachment_request"]);
+const QUESTION_KINDS = new Set(["text_input", "options", "attachment_request", "location_request", "form"]);
 
 /** How long a question is remembered. A day is far longer than a visitor takes to answer, and the
  *  entry is replaced by the next question or removed by a valid answer well before then. */
@@ -62,6 +62,8 @@ export async function forgetQuestion(store: Store, conversationId: string): Prom
  *   selection falls back to its text, which then has to be an option value to pass.
  * - `attachment_request`: the declared size of every attached file. The bytes themselves are
  *   verified separately (`verifyAttachments`) before this runs.
+ * - `location_request`: `message.location` (the place), never the message text.
+ * - `form`: `message.form` (the answers by field key), never the message text.
  * - everything else: the message text.
  */
 function answerValueOf(block: UiBlock, request: ChatTurnRequest): unknown {
@@ -70,6 +72,12 @@ function answerValueOf(block: UiBlock, request: ChatTurnRequest): unknown {
       return request.message.selection?.value ?? request.message.content;
     case "attachment_request":
       return (request.attachments ?? []).map((file) => ({ size: file.size }));
+    case "location_request":
+      // The structured place, never the text: `validateAnswer` checks its ranges.
+      return request.message.location;
+    case "form":
+      // The structured answers by field key, never the text: `validateAnswer` checks each field.
+      return request.message.form;
     default:
       return request.message.content;
   }

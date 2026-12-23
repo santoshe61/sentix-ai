@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import type { AttachmentRequestBlock, OptionsBlock, TextInputBlock } from "@sentix-ai/protocol";
+import type { AttachmentRequestBlock, FormBlock, LocationRequestBlock, OptionsBlock, TextInputBlock } from "@sentix-ai/protocol";
 import { attachmentRequestText, interpretReply, numberedOptionsText, presentOptions, textInputText } from "./whatsapp-reply.js";
 
 const opts = (labels: string[], extra: Partial<OptionsBlock> = {}): OptionsBlock => ({
@@ -82,6 +82,51 @@ describe("interpretReply", () => {
 
   it("cancel ends the waiting question", () => {
     assert.deepEqual(interpretReply({ text: "Cancel" }, text), { kind: "cancel" });
+  });
+
+  describe("a shared location", () => {
+    const where: LocationRequestBlock = { kind: "location_request", label: "Where are you?" };
+    const place = { latitude: 12.97, longitude: 77.59 };
+
+    it("answers a waiting location request", () => {
+      assert.deepEqual(interpretReply({ location: place }, where), { kind: "turn", content: "", location: place, answer: true });
+    });
+
+    it("is a normal message, still carrying the place, when nothing or another question waits", () => {
+      assert.deepEqual(interpretReply({ location: place }, undefined), { kind: "turn", content: "", location: place, answer: false });
+      assert.deepEqual(interpretReply({ location: place }, text), { kind: "turn", content: "", location: place, answer: false });
+    });
+
+    it("lets a typed address through as a normal message and skip/cancel work as for other questions", () => {
+      assert.deepEqual(interpretReply({ text: "12 Main St" }, where), { kind: "turn", content: "12 Main St", answer: false });
+      assert.deepEqual(interpretReply({ text: "skip" }, { ...where, required: false }), { kind: "turn", content: "", answer: true });
+      assert.deepEqual(interpretReply({ text: "cancel" }, where), { kind: "cancel" });
+    });
+
+    it("refuses a file while only a location is asked for", () => {
+      assert.equal(interpretReply({ media: { mimeType: "image/jpeg", type: "image" } }, where).kind, "refuse");
+    });
+  });
+
+  describe("a submitted Flow", () => {
+    const booking: FormBlock = { kind: "form", label: "Book a visit", fields: [{ key: "email", kind: "text_input", label: "Email" }] };
+    const answers = { email: "me@example.com" };
+
+    it("answers a waiting form, as structured answers and never as text", () => {
+      assert.deepEqual(interpretReply({ form: answers }, booking), { kind: "turn", content: "", form: answers, answer: true });
+    });
+
+    it("is passed on as a normal message when no form is waiting", () => {
+      assert.deepEqual(interpretReply({ form: answers }, undefined), { kind: "turn", content: "", form: answers, answer: false });
+      assert.deepEqual(interpretReply({ form: answers }, text), { kind: "turn", content: "", form: answers, answer: false });
+    });
+
+    it("lets typed words through as a normal message, and skip/cancel work as for other questions", () => {
+      assert.deepEqual(interpretReply({ text: "what is this for?" }, booking), { kind: "turn", content: "what is this for?", answer: false });
+      assert.deepEqual(interpretReply({ text: "skip" }, { ...booking, required: false }), { kind: "turn", content: "", answer: true });
+      assert.deepEqual(interpretReply({ text: "skip" }, booking), { kind: "turn", content: "skip", answer: false }, "a required form cannot be skipped");
+      assert.deepEqual(interpretReply({ text: "cancel" }, booking), { kind: "cancel" });
+    });
   });
 
   it("maps a number to the option value when the options were drawn as numbered text", () => {

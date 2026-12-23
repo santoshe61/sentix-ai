@@ -5,6 +5,8 @@ import {
   type AttachmentRequestBlock,
   type ChatError,
   type ChatEvent,
+  type LocationAnswer,
+  type LocationRequestBlock,
   type OptionsBlock,
   type TextInputBlock,
 } from "@sentix-ai/protocol";
@@ -23,6 +25,7 @@ import type {
   GuidedStrings,
   IntentCandidate,
   IntentMatcher,
+  LocateNode,
   MessageNode,
   MultiMessageNode,
   MultiOption,
@@ -141,6 +144,9 @@ export interface GuidedTurnInput<TAuthUser> {
   locale?: string;
   /** Files delivered with this turn, already checked for size and real content type. */
   files?: GuidedFile[];
+  /** The place the user shared (`message.location`), already shape-checked by the server. Personal
+   *  data: it is saved in the node's field and never put in an event. */
+  location?: LocationAnswer;
   /**
    * Aborted when the client has gone away. The engine then finishes without starting anything
    * new that has side effects: an `action` or file handler that has not started yet is skipped
@@ -420,6 +426,10 @@ export class GuidedEngine<TAuthUser = unknown> {
       await this.handleFiles(run, node, input.files);
       return;
     }
+    if (node.kind === "locate") {
+      await this.handleLocation(run, node);
+      return;
+    }
     // A pick of several is one answer to the whole card, not a choice among routes.
     if (node.kind === "message" && node.multiple === true) {
       await this.handleMultiAnswer(run, node);
@@ -624,6 +634,42 @@ export class GuidedEngine<TAuthUser = unknown> {
     await this.enterNode(run, node.next);
   }
 
+  /**
+   * The user's turn answers a `locate` node: it should carry a shared place (`input.location`).
+   *
+   * The place is checked against THIS node's own block (`required`, valid ranges), never against
+   * anything the widget reports. A turn with no place is asked again, except that an empty one on
+   * an optional node means "skip" (nothing is saved). Typed words are not an address here: the
+   * answer must be a real place, so the question is shown again with the reason. The global
+   * commands ("menu", ...) still work as a way out. The place is saved in `ctx.fields[save]` and is
+   * deliberately not mentioned in any event.
+   */
+  private async handleLocation(run: TurnRun<TAuthUser>, node: LocateNode<TAuthUser>): Promise<void> {
+    const text = run.input.text.trim();
+    const place = run.input.location;
+
+    if (GLOBAL_COMMANDS.has(normalizeText(text))) {
+      run.matchedBy = "command";
+      return this.restart(run);
+    }
+    if (node.requiresAuth && !this.isLoggedIn(run)) return this.renderAuthRequired(run);
+
+    // No place and no words on an optional question is the user choosing to skip it.
+    const skipped = place === undefined && text === "" && node.required === false;
+    // Words without a place are never an answer, even to an optional question.
+    const issue = skipped ? null : place === undefined && text !== "" ? ({ code: "required", message: "" } satisfies AnswerIssue) : validateAnswer(this.locationBlock(run, node), place);
+    if (issue) {
+      run.matchedBy = "none";
+      run.emit({ type: "text", content: this.issueText(issue) });
+      await this.renderLocate(run, node);
+      return;
+    }
+
+    run.matchedBy = "selection";
+    if (place !== undefined) run.state.fields[node.save] = place;
+    await this.enterNode(run, node.next);
+  }
+
   /** The user's turn carries files for an `attach` node. */
   private async handleFiles(run: TurnRun<TAuthUser>, node: AttachNode<TAuthUser>, files: GuidedFile[]): Promise<void> {
     if (node.requiresAuth && !this.isLoggedIn(run)) return this.renderAuthRequired(run);
@@ -722,6 +768,8 @@ export class GuidedEngine<TAuthUser = unknown> {
         return this.renderAsk(run, node);
       case "attach":
         return this.renderAttach(run, node);
+      case "locate":
+        return this.renderLocate(run, node);
       case "action":
         return this.runAction(run, node);
       case "end":
@@ -787,6 +835,19 @@ export class GuidedEngine<TAuthUser = unknown> {
     if (run.state.offered.length > 0) this.emitOptions(run, run.state.offered);
   }
 
+  /** The `location_request` block a `locate` node shows, and the one a shared place is checked
+   *  against, so what is asked and what is accepted agree. */
+  private locationBlock(run: TurnRun<TAuthUser>, node: LocateNode<TAuthUser>): LocationRequestBlock {
+    const label = typeof node.prompt === "function" ? node.prompt(this.context(run)) : node.prompt;
+    return { kind: "location_request", label, ...(node.required !== undefined ? { required: node.required } : {}) };
+  }
+
+  /** Shows a `locate` node as a location card (its prompt is the card's label). */
+  private async renderLocate(run: TurnRun<TAuthUser>, node: LocateNode<TAuthUser>): Promise<void> {
+    run.state.offered = [];
+    run.emit({ type: "ui", block: this.locationBlock(run, node) });
+  }
+
   /** Runs an `action` node's consumer code and shows what it returned. */
   private async runAction(run: TurnRun<TAuthUser>, node: ActionNode<TAuthUser>): Promise<void> {
     // Checked again right before consumer code runs (the plan requires it for actions), even
@@ -844,6 +905,7 @@ export class GuidedEngine<TAuthUser = unknown> {
     const node = this.flow.nodes[run.state.nodeId];
     if (node?.kind === "ask") return this.renderAsk(run, node);
     if (node?.kind === "attach") return this.renderAttach(run, node);
+    if (node?.kind === "locate") return this.renderLocate(run, node);
     if (run.state.offered.length === 0) run.state.offered = [this.menuOption()];
     // The same card as before the error: a message node keeps drawing its options the way it chose.
     this.emitOptions(run, run.state.offered, node?.kind === "message" ? node : undefined);

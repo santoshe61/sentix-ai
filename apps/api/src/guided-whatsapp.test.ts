@@ -42,8 +42,11 @@ const flow: GuidedFlow = {
       options: [
         { label: "Contact me", value: "contact", next: "email" },
         { label: "Hours", value: "hours", next: "hours" },
+        { label: "Deliver here", value: "deliver", next: "where" },
       ],
     },
+    where: { kind: "locate", prompt: "Where should we deliver?", save: "place", next: "delivered" },
+    delivered: { kind: "end", text: "We will deliver to that spot." },
     email: { kind: "ask", prompt: "What is your email?", input: { inputType: "email" }, save: "email", next: "thanks" },
     thanks: { kind: "end", text: "Thanks, we will write to you." },
     hours: { kind: "end", text: "We are open 9 to 5." },
@@ -111,7 +114,7 @@ describe("createGuidedServer over WhatsApp", () => {
     const menu = sent.find((b) => b.type === "interactive");
     assert.ok(menu, "the options went out as an interactive message");
     assert.equal(menu.interactive.type, "button");
-    assert.deepEqual(menu.interactive.action.buttons.map((b: any) => b.reply.id), ["contact", "hours"]);
+    assert.deepEqual(menu.interactive.action.buttons.map((b: any) => b.reply.id), ["contact", "hours", "deliver"]);
 
     sent = [];
     await tapped("contact", "Contact me");
@@ -127,6 +130,29 @@ describe("createGuidedServer over WhatsApp", () => {
     sent = [];
     await typed("me@example.com");
     assert.ok(textBodies().some((t) => t.includes("Thanks, we will write to you.")));
+  });
+
+  it("asks for a location with Meta's location request, refuses words, and moves on when a place is shared", async () => {
+    sent = [];
+    await typed("hi");
+    sent = [];
+    await tapped("deliver", "Deliver here");
+    const isLocationRequest = (b: Record<string, any>): boolean => b.type === "interactive" && b.interactive.type === "location_request_message";
+    const request = sent.find(isLocationRequest);
+    assert.ok(request, "the question went out as a location request message");
+    assert.deepEqual(request.interactive.action, { name: "send_location" });
+    assert.match(request.interactive.body.text, /Where should we deliver\?/);
+
+    // Words are not a place: the flow stays and asks again.
+    sent = [];
+    await typed("somewhere nearby");
+    assert.ok(sent.some(isLocationRequest), "the location request is sent again");
+    assert.ok(!textBodies().some((t) => t.includes("We will deliver")), "the flow did not move on");
+
+    // The visitor's location message answers it.
+    sent = [];
+    await inbound({ type: "location", location: { latitude: 12.97, longitude: 77.59, name: "Cafe Roma" } });
+    assert.ok(textBodies().some((t) => t.includes("We will deliver to that spot.")));
   });
 
   it("cancel leaves a question and goes back to the menu", async () => {

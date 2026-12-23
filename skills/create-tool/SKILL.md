@@ -123,8 +123,12 @@ or, for a tool whose only job is posing a question (nothing else meaningful to r
 return { ui: { kind: "text_input", label: "What's your pincode?" } };
 ```
 
-`kind` must be one of `text_input` | `options` | `attachment_request` | `download_artifact`
-(`packages/protocol/src/ui-schema.ts`) — the Execution/Security Gateway rejects a malformed
+`kind` must be one of `text_input` | `options` | `attachment_request` | `location_request` | `form` |
+`download_artifact` (`packages/protocol/src/ui-schema.ts`; a `location_request` is
+`{ kind, label, required? }` and its answer arrives as `message.location`; a `form` is
+`{ kind, label, fields: [{ key, kind: "text_input" | "options", ... }], required? }` and its answers
+arrive as `message.form` by `key`, with a WhatsApp `flowId` as the alternative to `fields`. Both are
+personal data to handle accordingly) — the Execution/Security Gateway rejects a malformed
 `ui` field before it ever reaches the client, so get the block's required fields right for its
 `kind`. Never have a tool return a `download_artifact` whose `url` came from anywhere other
 than this tool's own trusted computation — see the design doc → `## Attachments` for

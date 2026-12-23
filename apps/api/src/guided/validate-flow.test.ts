@@ -233,3 +233,13 @@ test("validateFlow: ask input and attach validations go through the protocol's o
   assert.ok(collectFlowProblems(attach({ maxFiles: 3 })).some((p) => p.includes('"maxFiles" was removed, use validations.max')));
   assert.ok(collectFlowProblems(attach({ maxSizeMB: 5 })).some((p) => p.includes('"maxSizeMB" was removed, use validations.maxSizeMB')));
 });
+
+test("validateFlow: a locate node needs a save key and a real next, and its edge counts", () => {
+  const locate = (extra: Record<string, unknown>) =>
+    flowWith({ kind: "locate", prompt: "Where?", save: "place", next: "end", ...extra } as never);
+  assert.deepEqual(collectFlowProblems(locate({})), []);
+  assert.deepEqual(collectFlowProblems(locate({ required: false })), []);
+  assert.ok(collectFlowProblems(locate({ save: "" })).some((p) => p.includes("needs a non-empty \"save\" key")));
+  assert.ok(collectFlowProblems(locate({ next: "nowhere" })).some((p) => p.includes('unknown node "nowhere"')));
+  assert.ok(collectFlowProblems(locate({ required: "yes" })).some((p) => p.includes("location request is not valid")));
+});

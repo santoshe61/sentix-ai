@@ -121,6 +121,12 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
           }
         }
         break;
+      case "locate":
+        if (!node.save) problems.push(`Node "${id}": a locate node needs a non-empty "save" key.`);
+        checkNext(id, "next", node.next);
+        // The block it shows is a `location_request`: the protocol's guard checks `required`.
+        checkBlock(id, "location request", { kind: "location_request", label: typeof node.prompt === "string" ? node.prompt : id, required: node.required }, problems);
+        break;
       case "action":
         if (!declaresTargets) hasDynamicEdges = true; // run may return ActionResult.next / options
         break;

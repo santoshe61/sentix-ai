@@ -927,3 +927,94 @@ test("attach: validations.min and validations.max bound the file count; multiple
   assert.match(texts(await h.turn({ files: [smallFile(), smallFile(), smallFile(), smallFile()] }))[0], /more files/);
   assert.deepEqual(texts(await h.turn({ files: [smallFile(), smallFile()] })), ["Got 2", "Thanks."]);
 });
+
+// ---------------------------------------------------------------------------------------------
+// locate nodes
+// ---------------------------------------------------------------------------------------------
+
+/** A flow with one required and one optional location question; `seen` records the fields the
+ *  `report` action received, so a test can see what was (not) saved. */
+function locateFlow(seen: Record<string, unknown>[]): GuidedFlow<TestUser> {
+  return {
+    start: "start",
+    onUnmatched: "start",
+    nodes: {
+      start: {
+        kind: "message",
+        text: "Where to?",
+        options: [
+          { label: "Deliver", value: "deliver", next: "where" },
+          { label: "Pickup", value: "pickup", next: "maybe" },
+        ],
+      },
+      where: { kind: "locate", prompt: "Where should we deliver?", save: "place", next: "report" },
+      maybe: { kind: "locate", prompt: "Share a pickup point?", required: false, save: "pickup", next: "report" },
+      report: {
+        kind: "action",
+        run: async (ctx) => {
+          seen.push({ ...ctx.fields });
+          return { messages: ["Noted."] };
+        },
+      },
+    },
+  };
+}
+
+const PLACE = { latitude: 12.97, longitude: 77.59, name: "Cafe Roma" };
+
+test("locate: shows a location_request card and saves the shared place in the field", async () => {
+  const seen: Record<string, unknown>[] = [];
+  const h = harness({ flow: locateFlow(seen) });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const asked = await h.turn({ selectionValue: "deliver" });
+  const card = asked.find((e) => e.type === "ui" && e.block.kind === "location_request");
+  assert.ok(card && card.type === "ui");
+  assert.deepEqual(card.block, { kind: "location_request", label: "Where should we deliver?" });
+
+  assert.deepEqual(texts(await h.turn({ location: PLACE })), ["Noted."]);
+  assert.deepEqual(seen, [{ place: PLACE }]);
+});
+
+test("locate: a required question refuses a turn with no place and asks again, even with words", async () => {
+  const seen: Record<string, unknown>[] = [];
+  const h = harness({ flow: locateFlow(seen) });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "deliver" });
+
+  for (const input of [{ text: "" }, { text: "12 Main St" }]) {
+    const events = await h.turn(input);
+    assert.ok(events.some((e) => e.type === "ui" && e.block.kind === "location_request"), "the card is shown again");
+    assert.equal(seen.length, 0);
+  }
+  assert.equal(lastStep(h).matchedBy, "none");
+  // Still waiting: a real place now gets through.
+  assert.deepEqual(texts(await h.turn({ location: PLACE })), ["Noted."]);
+});
+
+test("locate: an optional question can be skipped with an empty turn, and saves nothing", async () => {
+  const seen: Record<string, unknown>[] = [];
+  const h = harness({ flow: locateFlow(seen) });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "pickup" });
+  assert.deepEqual(texts(await h.turn({ text: "" })), ["Noted."]);
+  assert.deepEqual(seen, [{}]);
+});
+
+test("locate: typed words are not an answer to an optional question either, and 'menu' still gets out", async () => {
+  const seen: Record<string, unknown>[] = [];
+  const h = harness({ flow: locateFlow(seen) });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "pickup" });
+  assert.ok((await h.turn({ text: "near the station" })).some((e) => e.type === "ui" && e.block.kind === "location_request"));
+  assert.equal(seen.length, 0);
+  assert.deepEqual(texts(await h.turn({ text: "menu" })), ["Where to?"]);
+});
+
+test("locate: the place is not in the step event or anywhere the engine reports", async () => {
+  const seen: Record<string, unknown>[] = [];
+  const h = harness({ flow: locateFlow(seen) });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "deliver" });
+  await h.turn({ location: PLACE });
+  assert.equal(JSON.stringify(h.steps).includes("12.97"), false);
+});

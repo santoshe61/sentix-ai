@@ -1,4 +1,4 @@
-import type { AttachmentAccept, AttachmentRequestBlock, ImageCombineOptions, OptionsBlock, TextInputBlock } from "@sentix-ai/protocol";
+import type { AttachmentAccept, AttachmentRequestBlock, ImageCombineOptions, LocationRequestBlock, OptionsBlock, TextInputBlock } from "@sentix-ai/protocol";
 
 /**
  * The flow definition a consumer writes for guided mode: a fixed tree (or graph) of nodes the
@@ -162,6 +162,25 @@ export interface AttachNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<At
   onFiles: (ctx: GuidedContext<TAuthUser>, files: GuidedFile[]) => Promise<ActionResult>;
 }
 
+/**
+ * Asks the user to share a location. `required` is the `location_request` block's own field, so
+ * it means what it does for an LLM tool. The accepted place is saved as a `LocationAnswer`
+ * (`{ latitude, longitude, name?, address? }`) in `ctx.fields[save]`, and the flow continues at
+ * `next`.
+ *
+ * The answer is a real place (coordinates), never typed text: the engine re-checks it against this
+ * node's own definition and asks again when it is missing or out of range. With `required: false`
+ * the user may skip, and nothing is saved. A visitor who cannot share a location (a desktop
+ * browser that refuses it) needs that way out, or a separate `ask` node for an address.
+ */
+export interface LocateNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<LocationRequestBlock, "required"> {
+  kind: "locate";
+  prompt: string | ((ctx: GuidedContext<TAuthUser>) => string);
+  /** Key in `ctx.fields` the shared place is saved under. */
+  save: string;
+  next: string;
+}
+
 /** Runs consumer code and shows the result. Runs only after an explicit user choice or answer. */
 export interface ActionNode<TAuthUser = unknown> extends GuidedNodeBase {
   kind: "action";
@@ -186,6 +205,7 @@ export type GuidedNode<TAuthUser = unknown> =
   | MultiMessageNode<TAuthUser>
   | AskNode<TAuthUser>
   | AttachNode<TAuthUser>
+  | LocateNode<TAuthUser>
   | ActionNode<TAuthUser>
   | EndNode
   | HandoffNode;

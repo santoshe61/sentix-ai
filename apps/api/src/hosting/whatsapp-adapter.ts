@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
-import { isUiBlock, type ChatStreamMessage, type ChatTurnRequest, type UiBlock } from "@sentix-ai/protocol";
+import { isUiBlock, type ChatStreamMessage, type ChatTurnRequest, type FormBlock, type UiBlock } from "@sentix-ai/protocol";
 import type { AttachmentInput, Store, WhatsAppConfig } from "@sentix-ai/types";
 import { WhatsAppChannelAdapter, downloadWhatsAppMedia, extractInboundMessages, verifyWebhookSignature } from "../channel/whatsapp-channel.js";
 import { WHATSAPP_WORDS, interpretReply, isQuestion, type QuestionBlock } from "../channel/whatsapp-reply.js";
+import { FLOW_SCREEN_ID, buildFlowJson, flowHash, formFallbackText, publishFlow } from "../channel/whatsapp-flow.js";
 import { ServerEventBus } from "../server-event-bus.js";
 import { forgetQuestion } from "../turn/pending-question.js";
 import { MAX_REPLY_CONTEXT_CHARS } from "../turn/reply-context.js";
@@ -43,6 +44,16 @@ const SENT_TEXT_TTL_SECONDS = 7 * 24 * 60 * 60;
 /** `Store` key of the words of one message we sent, by the id Meta gave it. */
 function sentTextKey(waMessageId: string): string {
   return `whatsappSent:${waMessageId}`;
+}
+
+/** How long the id of a Flow we published is remembered, by a hash of its JSON. A published Flow
+ *  lives in Meta's account for ever; forgetting it only means the next send publishes a duplicate,
+ *  so a long expiry keeps duplicates rare without keeping the entry for ever. */
+const FLOW_ID_TTL_SECONDS = 90 * 24 * 60 * 60;
+
+/** `Store` key of the id of the Flow published for one Flow JSON (by its hash). */
+function flowIdKey(hash: string): string {
+  return `whatsappFlow:${hash}`;
 }
 
 /** How long after a message arrives the typing bubble is shown again. Meta hides it after about
@@ -113,6 +124,46 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
   const channel = new WhatsAppChannelAdapter(deps.whatsapp.accessToken, deps.whatsapp.phoneNumberId, deps.fetchImpl, async (sent) => {
     await deps.store.set(sentTextKey(sent.id), sent.text.slice(0, MAX_REPLY_CONTEXT_CHARS), SENT_TEXT_TTL_SECONDS);
   });
+
+  // Flows being published right now, by hash: two visitors asking for the same form at the same
+  // moment share one publish instead of creating two identical Flows in the customer's account.
+  const flowsInFlight = new Map<string, Promise<string>>();
+
+  /**
+   * The id of the published Flow for a form's fields: found in the store when this exact form was
+   * published before, otherwise published now and remembered.
+   *
+   * @returns The Flow id and its entry screen.
+   * @throws When the form cannot be a Flow, `businessAccountId` is not set, or Meta refuses.
+   */
+  async function flowForForm(block: FormBlock): Promise<{ flowId: string; screen: string }> {
+    const built = buildFlowJson(block);
+    if (!built.ok) throw new Error(`The form cannot be shown as a WhatsApp Flow: ${built.reason}`);
+    const businessAccountId = deps.whatsapp.businessAccountId;
+    if (!businessAccountId) throw new Error("whatsapp.businessAccountId is not set, so the form cannot be published as a WhatsApp Flow");
+
+    const hash = flowHash(built.json);
+    const known = await deps.store.get(flowIdKey(hash));
+    if (typeof known === "string") return { flowId: known, screen: built.screen };
+
+    let publishing = flowsInFlight.get(hash);
+    if (!publishing) {
+      publishing = publishFlow({
+        accessToken: deps.whatsapp.accessToken,
+        businessAccountId,
+        name: `Sentix form ${hash.slice(0, 8)}`,
+        json: built.json,
+        fetchImpl: deps.fetchImpl ?? fetch,
+      })
+        .then(async (flowId) => {
+          await deps.store.set(flowIdKey(hash), flowId, FLOW_ID_TTL_SECONDS);
+          return flowId;
+        })
+        .finally(() => flowsInFlight.delete(hash));
+      flowsInFlight.set(hash, publishing);
+    }
+    return { flowId: await publishing, screen: built.screen };
+  }
 
   return (req, res) => {
     void handleRequest(req, res).catch((caught) => {
@@ -248,6 +299,8 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
         text: message.text,
         selectionValue: message.selectionValue,
         media: message.media ? { mimeType: message.media.mimeType, type: message.media.type } : undefined,
+        location: message.location,
+        form: message.form,
       },
       pending,
     );
@@ -297,7 +350,13 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
     message: import("../channel/whatsapp-channel.js").WhatsAppInboundMessage,
     identity: { conversationId: string; token?: unknown },
     turnId: string,
-    reply: { content: string; selection?: { value: string | string[] }; answer: boolean },
+    reply: {
+      content: string;
+      selection?: { value: string | string[] };
+      location?: import("@sentix-ai/protocol").LocationAnswer;
+      form?: import("@sentix-ai/protocol").FormAnswer;
+      answer: boolean;
+    },
     quotedText: string | undefined,
   ): Promise<void> {
     let attachment: import("@sentix-ai/protocol").AttachmentMetadata | undefined;
@@ -327,7 +386,11 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
     const emitMessage = (streamMessage: ChatStreamMessage): void => {
       outbox = outbox.then(async () => {
         try {
-          await channel.send(streamMessage, message.from);
+          if (streamMessage.event.type === "ui" && streamMessage.event.block.kind === "form") {
+            await sendForm(streamMessage.event.block as FormBlock, message.from, request);
+          } else {
+            await channel.send(streamMessage, message.from);
+          }
           // A question we just sent is what the visitor's next message answers.
           const event = streamMessage.event;
           if (event.type === "ui" && isQuestion(event.block)) {
@@ -348,6 +411,37 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
     await deps.runTurn(request, emitMessage, new AbortController().signal, attachmentFiles.size > 0 ? attachmentFiles : undefined);
     // Everything the turn said is delivered before Meta's webhook call is answered.
     await outbox;
+  }
+
+  /**
+   * Shows a `form` block on WhatsApp. A form with a `flowId` is sent as that Flow. A form with only
+   * `fields` is published as a Flow first (once, then reused). When that is not possible (no
+   * `businessAccountId`, a form Flows cannot express, Meta refusing it) the form goes out as a plain
+   * list of questions instead and the reason is audited, so the visitor is never left without the
+   * question and the developer can see why it is not a Flow.
+   *
+   * @param block - The form.
+   * @param to - The visitor's phone number.
+   * @param request - The turn the form belongs to, for the audit record.
+   */
+  async function sendForm(block: FormBlock, to: string, request: ChatTurnRequest): Promise<void> {
+    if (block.flowId !== undefined) {
+      await channel.sendFlow(to, { flowId: block.flowId, label: block.label, cta: block.cta });
+      return;
+    }
+    try {
+      const { flowId, screen } = await flowForForm(block);
+      await channel.sendFlow(to, { flowId, label: block.label, cta: block.cta, screen });
+    } catch (caught) {
+      deps.events.emit("audit", {
+        conversationId: request.conversationId,
+        turnId: request.turnId,
+        toolCallId: "whatsapp-flow",
+        decision: "denied",
+        detail: `A form was sent as plain text instead of a WhatsApp Flow: ${caught instanceof Error ? caught.message : String(caught)}`,
+      });
+      await channel.sendPlainText(to, formFallbackText(block));
+    }
   }
 }
 

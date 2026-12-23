@@ -157,6 +157,98 @@ export interface AttachmentRequestBlock {
 }
 
 /**
+ * A place the user shared as the answer to a `location_request`. Travels on the message as
+ * `UserMessage.location`. Coordinates are decimal degrees (WGS 84), the same as the browser's
+ * geolocation and WhatsApp's location message.
+ */
+export interface LocationAnswer {
+  /** Degrees north of the equator, -90 to 90. */
+  latitude: number;
+  /** Degrees east of the prime meridian, -180 to 180. */
+  longitude: number;
+  /** A name for the place (WhatsApp sends one when the user picks a venue). Optional. */
+  name?: string;
+  /** A street address for the place. Optional. */
+  address?: string;
+}
+
+/** Longest `name` or `address` a `LocationAnswer` may carry. Both are visitor-supplied text, so
+ *  they are capped like any other answer text. */
+export const MAX_LOCATION_TEXT_LENGTH = 300;
+
+/**
+ * Asks the user to share where they are (or a place they pick), e.g. "Where should we deliver?".
+ * It is a question like the other input blocks: it waits for an answer, can be `required: false`,
+ * and the answer is checked by the server against THIS block (`validateAnswer`).
+ *
+ * How it is drawn depends on the channel: the web widget shows a card with a "Share my location"
+ * button (the browser's geolocation) and a typed-address fallback; WhatsApp sends its own location
+ * request message with a built-in "Send location" button. The answer is `message.location`.
+ *
+ * Coordinates are personal data: the framework keeps them out of its own logs and events, and a
+ * server only passes them to the model as part of the conversation.
+ */
+export interface LocationRequestBlock {
+  kind: "location_request";
+  /** What the question says, e.g. "Where should we deliver?". */
+  label: string;
+  /** Whether a location must be shared before Submit is enabled (and before a server accepts it).
+   *  Default `true`; `false` lets the user skip. */
+  required?: boolean;
+}
+
+/**
+ * One question inside a `form` block: an ordinary `text_input` or `options` block plus the `key`
+ * its answer is stored under. Keys are identifiers (`FORM_KEY_PATTERN`) so they are valid on every
+ * channel, including as the names of WhatsApp Flow inputs.
+ */
+export type FormField = (TextInputBlock | OptionsBlock) & { key: string };
+
+/** The answers of a form, by field `key`: a string, or an array of strings for a `multiple`
+ *  options field. Travels on the message as `UserMessage.form`. */
+export type FormAnswer = Record<string, string | string[]>;
+
+/** What a form field `key` must look like. Starts with a letter so it is a safe identifier
+ *  everywhere (a Meta Flow input name, an object key in a model-facing line). */
+export const FORM_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+
+/** Most fields one form may have. WhatsApp allows 50 components per screen and the form needs one
+ *  of them for its Submit button, with room to spare for helper components. */
+export const MAX_FORM_FIELDS = 30;
+
+/**
+ * Asks several questions at once and takes the answers in one step, e.g. a booking form. Like the
+ * other question blocks it waits for an answer, can be `required: false`, and the answer
+ * (`message.form`) is checked by the server against THIS block (`validateAnswer`): each field
+ * against its own rules.
+ *
+ * How it is drawn: the web widget shows one card with every field and a single Submit. WhatsApp
+ * shows it as a Meta Flow (a native in-app form): the server builds and publishes the Flow from
+ * `fields` (needs `whatsapp.businessAccountId`), or sends the Flow you built in Meta's builder when
+ * `flowId` is set. A `flowId` form has no `fields` the server can check against, so it is only
+ * available on WhatsApp and its answers are passed on as they came.
+ *
+ * WhatsApp Flows cannot show every field: use `text_input` (any `inputType`; a date uses the date
+ * picker, a multiline one the large text box) and `options` (`multiple` up to 20 options, single up
+ * to 200). A form that cannot be built as a Flow goes out as a plain list of questions instead.
+ */
+export interface FormBlock {
+  kind: "form";
+  /** What the form is for, e.g. "Book a visit". Shown above the form, and on WhatsApp as the
+   *  message that carries the "Fill in" button. */
+  label: string;
+  /** The questions, each with its own `key`. At least one of `fields` and `flowId` is needed. */
+  fields?: FormField[];
+  /** Id of a Flow published in your own Meta account. Used as is; the answers come back unchecked. */
+  flowId?: string;
+  /** The text of the button that opens the form on WhatsApp (about 30 characters at most).
+   *  Default "Fill in the form". */
+  cta?: string;
+  /** Whether the form must be filled in. Default `true`; `false` lets the user skip it. */
+  required?: boolean;
+}
+
+/**
  * A tappable button that navigates somewhere (e.g. a login page) instead of answering a
  * question. It is an offer, not a question: it never locks the composer and never counts as an
  * unanswered block. The widget opens only `https:` URLs and same-origin relative paths, always
@@ -211,6 +303,8 @@ export type KnownUiBlock =
   | TextInputBlock
   | OptionsBlock
   | AttachmentRequestBlock
+  | LocationRequestBlock
+  | FormBlock
   | DownloadArtifactBlock
   | RequestOriginalAttachmentBlock
   | LinkButtonBlock;
@@ -228,6 +322,8 @@ const KNOWN_UI_BLOCK_KINDS = new Set<string>([
   "text_input",
   "options",
   "attachment_request",
+  "location_request",
+  "form",
   "download_artifact",
   "request_original_attachment",
   "link_button",
@@ -367,6 +463,25 @@ export function isUiBlock(value: unknown): value is UiBlock {
             typeof (v.combine as Record<string, unknown>).maxFiles === "number" &&
             ((v.combine as Record<string, unknown>).maxFiles as number) > 0))
       );
+    case "location_request":
+      return typeof v.label === "string" && isOptionalBoolean(v.required);
+    case "form": {
+      if (typeof v.label !== "string" || !isOptionalBoolean(v.required)) return false;
+      if (v.cta !== undefined && typeof v.cta !== "string") return false;
+      if (v.flowId !== undefined && (typeof v.flowId !== "string" || v.flowId === "")) return false;
+      if (v.fields === undefined) return v.flowId !== undefined; // a form needs fields, a flowId, or both
+      if (!Array.isArray(v.fields) || v.fields.length === 0 || v.fields.length > MAX_FORM_FIELDS) return false;
+      const keys = new Set<string>();
+      return v.fields.every((field) => {
+        const f = field as Record<string, unknown> | null;
+        if (typeof f !== "object" || f === null) return false;
+        const key = f.key;
+        if (typeof key !== "string" || !FORM_KEY_PATTERN.test(key) || keys.has(key)) return false;
+        keys.add(key);
+        // Only the two plain question kinds fit in a form; each must itself be a valid block.
+        return (f.kind === "text_input" || f.kind === "options") && isUiBlock(f);
+      });
+    }
     case "link_button":
       return (
         typeof v.label === "string" &&

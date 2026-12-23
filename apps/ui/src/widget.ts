@@ -13,6 +13,10 @@ import type {
   ChatEvent,
   ChatStreamMessage,
   ChatTurnRequest,
+  FormAnswer,
+  FormBlock,
+  LocationAnswer,
+  LocationRequestBlock,
   MessageSource,
   OptionsBlock,
   RequestOriginalAttachmentBlock,
@@ -20,7 +24,7 @@ import type {
   TranscriptEntry,
   UiBlock,
 } from "@sentix-ai/protocol";
-import { GUIDED_START_VALUE, effectiveTextValidations, validateAnswer } from "@sentix-ai/protocol";
+import { GUIDED_START_VALUE, effectiveTextValidations, isFormAnswer, isLocationAnswer, validateAnswer } from "@sentix-ai/protocol";
 import { DEFAULT_CONFIG, mergeConfig } from "./config.js";
 import { generateId } from "./id.js";
 import { pickGreeting } from "./greeting.js";
@@ -155,6 +159,10 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     selectionValue?: string | string[];
     /** True when the turn answered a question card, so a retry is still marked as an answer. */
     isAnswer?: boolean;
+    /** The place a location answer shared, so a retry sends it again. */
+    location?: LocationAnswer;
+    /** The answers a form submitted, so a retry sends them again. */
+    form?: FormAnswer;
     /** True for the start turn, which has no visible user bubble to re-show on a retry. */
     silent: boolean;
   } | null = null;
@@ -549,8 +557,58 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
 
     try {
       const formType = formEventTypeFor(item.block);
-      // An upload was already reported by `reviewFiles`, before its files were processed.
-      if (formType && item.block.kind !== "attachment_request") {
+
+      // A location question has three possible answers, told apart by `value`: a `LocationAnswer`
+      // (the user shared a place), a string (they typed an address instead, which is an ordinary
+      // message), or nothing (they skipped an optional question). Listeners get the place in
+      // `location` and may replace it; the same stance as `files` for an upload.
+      let place: LocationAnswer | undefined;
+      let answers: FormAnswer | undefined;
+      if (item.block.kind === "location_request") {
+        place = isLocationAnswer(value) ? value : undefined;
+        const typed = typeof value === "string" ? value : undefined;
+        const payload: AnsweredFormEvent = {
+          stage: "answered",
+          type: "location",
+          query: blockQuery(item.block),
+          // Never the coordinates: a short note, or the address the user typed.
+          value: typed ?? (place ? displayText : ""),
+          ...(place ? { location: place } : {}),
+        };
+        await this.eventBus.emitAwaited("FormEvent", payload);
+        if (payload.location !== place && payload.location !== undefined) {
+          // A replacement is used only when it is a real place that passes the block's rules.
+          if (validateAnswer(item.block, payload.location) === null) {
+            place = payload.location;
+            value = place;
+          } else {
+            console.warn("[chatbot] a \"FormEvent\" listener replaced the location with one that is not valid; the user's own place is used.");
+          }
+        }
+      } else if (item.block.kind === "form") {
+        // A form has two possible answers, told apart by `value`: every field's answer by key, or
+        // nothing (an optional form that was skipped). Listeners get the answers in `form` and may
+        // replace them; `value` is only a short note, never the answers themselves.
+        answers = isFormAnswer(value) ? value : undefined;
+        const payload: AnsweredFormEvent = {
+          stage: "answered",
+          type: "form",
+          query: blockQuery(item.block),
+          value: answers ? displayText : "",
+          ...(answers ? { form: answers } : {}),
+        };
+        await this.eventBus.emitAwaited("FormEvent", payload);
+        if (payload.form !== answers && payload.form !== undefined) {
+          // A replacement is used only when it still passes the form's own rules.
+          if (validateAnswer(item.block, payload.form) === null) {
+            answers = payload.form;
+            value = answers;
+          } else {
+            console.warn("[chatbot] a \"FormEvent\" listener replaced the form answers with ones that fail the form's rules; the user's own answers are used.");
+          }
+        }
+      } else if (formType && item.block.kind !== "attachment_request") {
+        // An upload was already reported by `reviewFiles`, before its files were processed.
         const payload: AnsweredFormEvent = {
           stage: "answered",
           type: formType,
@@ -595,6 +653,23 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
         item.block.kind === "options" && (typeof value === "string" || (Array.isArray(value) && value.every((v) => typeof v === "string")))
           ? (value as string | string[])
           : undefined;
+      if (item.block.kind === "location_request") {
+        // A typed address is an ordinary message (an LLM server reads it as words, it is no place
+        // and so no answer to the card); a place is the answer, carried in `message.location`; an
+        // empty turn is the skip of an optional question.
+        const typedAddress = typeof value === "string" && value !== "";
+        this.runTurn(typedAddress ? (value as string) : place ? displayText : "", "user", {
+          emitTextEvent: false,
+          ...(place ? { location: place } : {}),
+          isAnswer: !typedAddress,
+        });
+        return;
+      }
+      if (item.block.kind === "form") {
+        // The answers travel in `message.form`; the text is only a short note, and empty for a skip.
+        this.runTurn(answers ? displayText : "", "user", { emitTextEvent: false, ...(answers ? { form: answers } : {}), isAnswer: true });
+        return;
+      }
       this.runTurn(displayText, "user", { emitTextEvent: false, files, selectionValue, isAnswer: true });
     } finally {
       this.answering.delete(itemId);
@@ -652,6 +727,8 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
       emitTextEvent: false,
       selectionValue: turn.selectionValue,
       isAnswer: turn.isAnswer,
+      location: turn.location,
+      form: turn.form,
       silent: turn.silent,
       isRetry: true,
     });
@@ -697,6 +774,10 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
       /** Marks the message as the answer to a question card (`message.answer`), so an LLM server
        *  checks it against that card's rules before calling the model. */
       isAnswer?: boolean;
+      /** The place a `location_request` answer shared, sent as `message.location`. */
+      location?: LocationAnswer;
+      /** The answers a `form` submitted, sent as `message.form`. */
+      form?: FormAnswer;
       silent?: boolean;
       isRetry?: boolean;
     },
@@ -795,6 +876,8 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
         source,
         ...(options?.selectionValue !== undefined ? { selection: { value: options.selectionValue } } : {}),
         ...(options?.isAnswer === true ? { answer: true } : {}),
+        ...(options?.location !== undefined ? { location: options.location } : {}),
+        ...(options?.form !== undefined ? { form: options.form } : {}),
       },
       token: this.authToken,
       locale: this.config.i18n?.locale,
@@ -815,7 +898,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     // kept), so it clears the slot and its error bubble offers no retry.
     this.lastUserTurn = attachmentEntries.length
       ? null
-      : { content: fullContent, source, selectionValue: options?.selectionValue, isAnswer: options?.isAnswer, silent };
+      : { content: fullContent, source, selectionValue: options?.selectionValue, isAnswer: options?.isAnswer, location: options?.location, form: options?.form, silent };
 
     this.transport
       .sendTurn(request, (streamMessage) => this.handleStreamMessage(streamMessage), controller.signal, attachmentFiles)
@@ -1064,6 +1147,8 @@ export function formEventTypeFor(block: UiBlock): FormAnswerType | undefined {
     return (block as OptionsBlock).multiple ? "multi-select" : "select";
   }
   if (block.kind === "attachment_request") return "file";
+  if (block.kind === "location_request") return "location";
+  if (block.kind === "form") return "form";
   if (block.kind !== "text_input") return undefined;
 
   const inputType = (block as TextInputBlock).inputType;
@@ -1093,7 +1178,7 @@ export function formEventTypeFor(block: UiBlock): FormAnswerType | undefined {
  *  `answerUiBlock` doesn't need its own `as <Concrete>` cast (see the matching cast pattern and
  *  its rationale in `ui/MessageItem.tsx`). */
 export function blockQuery(block: UiBlock): string {
-  return (block as TextInputBlock | OptionsBlock | AttachmentRequestBlock).label;
+  return (block as TextInputBlock | OptionsBlock | AttachmentRequestBlock | LocationRequestBlock | FormBlock).label;
 }
 
 /** Everything a host page's custom validator would need to check a value against, ahead of the
@@ -1117,6 +1202,17 @@ export function buildConstraintsFor(block: UiBlock): FormFieldConstraints | unde
     const b = block as AttachmentRequestBlock;
     if (b.validations === undefined && b.required === undefined) return undefined;
     return { ...b.validations, ...(b.required !== undefined ? { required: b.required } : {}) };
+  }
+  if (block.kind === "location_request") {
+    // A place has no rules beyond being a valid one; only whether it may be skipped is worth telling.
+    const b = block as LocationRequestBlock;
+    return b.required !== undefined ? { required: b.required } : undefined;
+  }
+  if (block.kind === "form") {
+    // A form's own rules live on its fields (and each field is announced when its card is drawn);
+    // all that is worth telling here is whether the whole form may be skipped.
+    const b = block as FormBlock;
+    return b.required !== undefined ? { required: b.required } : undefined;
   }
   return undefined;
 }

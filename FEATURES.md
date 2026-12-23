@@ -320,6 +320,7 @@ On the widget set `features: { startOnOpen: true }` so the menu appears when the
 | `message` | Shows `text` and a list of `options`. Both can be functions (`ctx => ...`) so a list can be built per user at runtime. Takes the options-block fields `display` (`"list"` or `"select"`), `searchable`, `defaultValue`, `validations`. With `multiple: true` (plus `save` and `next`) the visitor ticks several options and presses its own Submit; the array is saved in `ctx.fields[save]`, every pick's `set` is merged, and the flow goes on to `next` (options then need no `next` of their own). |
 | `ask` | Asks one question as a text input. `input` takes the same fields as a `text_input` block (`inputType`, `required`, `defaultValue`, `validations: { pattern, min, max, step, minLength, maxLength }`). The server checks them, then `validate(value, ctx)` returns an error text to ask again, or `null`. The answer is saved in `ctx.fields[save]`. |
 | `attach` | Asks for files (`accept`, `multiple`, `required`, `validations: { min, max, maxSizeMB }`). `combine` makes the widget merge pictures into one image. `skip` adds a skip choice. `onFiles(ctx, files)` receives files whose size and real content type the server already verified. |
+| `locate` | Asks the visitor to share a location (`prompt`, `required?`). The place is saved as `{ latitude, longitude, name?, address? }` in `ctx.fields[save]`, and the flow goes on to `next`. Typed words are not a place, so the question is asked again; an optional one (`required: false`) can be skipped. The server checks the place against this node, never against the browser. |
 | `action` | Runs your code `run(ctx)` and shows `messages`, `options`, a `link`, merges `set` into the fields, and moves to `next`. Runs only after an explicit tap or answer, never from free text. |
 | `end` | Final text, and `next` to go back (default: the start node). |
 | `handoff` | Reserved. The validator rejects it. |
@@ -657,6 +658,7 @@ createChatbotServer({
     accessToken: process.env.WHATSAPP_ACCESS_TOKEN!,
     phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID!,
     verifyToken: process.env.WHATSAPP_VERIFY_TOKEN!,
+    businessAccountId: process.env.WHATSAPP_BUSINESS_ACCOUNT_ID, // optional: only to publish `form` fields as a Flow
     mapIdentity: async (phone) => ({ conversationId: `wa:${phone}`, token: await lookupCustomerByPhone(phone) }),
   },
 });
@@ -679,6 +681,19 @@ createChatbotServer({
 - **Files** (photos, documents, voice notes, videos) are taken only when asked for and only of the
   accepted type; unsolicited files and stickers are refused. `validations.min` above 1 cannot be
   enforced, since each file is its own message.
+- **Forms (WhatsApp Flows):** a `form` goes out as an interactive Flow message with one button that
+  opens it. With `fields`, the server builds a one-screen Flow (text boxes, a date picker, radio
+  buttons, a dropdown, checkboxes), publishes it through Meta's Flows API under
+  `whatsapp.businessAccountId` and remembers its id by a hash of the JSON, so one form is published once
+  (a published Flow cannot be edited, so a changed form is a new Flow). With `flowId`, a Flow you built
+  in Meta's builder is sent as it is and needs no account id. The submitted Flow arrives as
+  `message.form` and is checked against the `fields` like any answer. A form Flows cannot express, no
+  `businessAccountId`, or a Flow Meta refuses is sent as a plain list of questions, and the reason is
+  audited. Choice defaults and file fields are not supported in a Flow. Not tested against a live Meta
+  account.
+- **Location:** a `location_request` goes out as Meta's own location request message (built-in "Send
+  location" button); the visitor's location message is the answer (`message.location`), and one sent
+  unprompted is passed on too. A typed address is an ordinary message.
 - **Typing indicator:** the visitor sees "typing…" while a reply is prepared (Meta's mark-as-read call
   with `typing_indicator`), refreshed once for a slow turn; a failure never blocks the reply.
 - **Reply context:** a swipe-reply reaches the model as `In reply to: "..."` (`message.replyTo`). The
@@ -764,7 +779,7 @@ const chatbot = new window.Chatbot({
 | | `confirmEndChat` | `true` | Confirm prompt before the header's end-chat control ends the conversation. |
 | | `startOnOpen` | `false` | Sends one silent start turn on first open, including a window that starts open. Use with guided mode. |
 | `i18n` | `locale` | browser locale | Sent with each turn so the model answers in that language. |
-| | `strings` | built-in English | Override copy. Known keys: `composerPlaceholder`, `greeting`, `endChatWarning`, `formPendingPlaceholder`, `retryLabel`, `configErrorMessage`, `linkButtonBlocked`, `combineNonImage`, `combineTooLarge`. Unknown keys are ignored. |
+| | `strings` | built-in English | Override copy. Known keys: `composerPlaceholder`, `greeting`, `endChatWarning`, `formPendingPlaceholder`, `retryLabel`, `configErrorMessage`, `linkButtonBlocked`, `combineNonImage`, `combineTooLarge`, and for the location card `locationShare`, `locationFinding`, `locationFound`, `locationSend`, `locationRetry`, `locationSkip`, `locationSharedText`, `locationAddressPlaceholder`, `locationDenied`, `locationUnavailable`, `locationTimeout`, `locationUnsupported`, and for the form card `formSubmit`, `formSkip`, `formSubmittedText`, `formWhatsAppOnly`. Unknown keys are ignored. |
 
 If you do not set `i18n.strings.greeting`, the opening bubble is random (Hi, Hello, Hey, or a
 time-of-day greeting that fits the visitor's local time). With `startOnOpen` on, the random one is
@@ -824,6 +839,8 @@ and guided nodes produce them for you.
 | `text_input` | `label`, `placeholder?`, `inputType?` (`text`, `multiline`, `number`, `date`, `month`, `week`, `time`, `range`, `email`, `tel`, `mobile`, `url`), `required?`, `defaultValue?`, `validations?` | An input; Submit stays disabled until the answer passes |
 | `options` | `label`, `options[] { label, value, description? }`, `multiple?`, `display?` (`"list"` or `"select"`), `searchable?`, `required?`, `defaultValue?`, `validations?` | `"list"`: tap buttons (radio/checkbox style with `multiple`); `description` shows as a muted second line. `"select"`: a dropdown with its own Submit; `searchable` makes it a combobox, and `multiple` shows removable pills |
 | `attachment_request` | `label`, `accept` (`"image"`, `"pdf"`, `"text"`, `"audio"`, `"video"`, `"any"` or a MIME list), `multiple?`, `required?`, `validations?`, `combine?` | A file picker card |
+| `location_request` | `label`, `required?` | A card with "Share my location" (the browser's geolocation), then "Send location"; a typed-address field if the browser cannot give a position; "Skip" when optional. The answer is `message.location` |
+| `form` | `label`, `fields?` (1 to 30 `text_input` or `options` blocks, each with a unique identifier `key`), `flowId?`, `cta?`, `required?`. At least one of `fields` and `flowId` | One card with every field and a single Submit (disabled until all pass); a form with only a `flowId` is WhatsApp-only. The answers are `message.form` |
 | `link_button` | `label`, `url`, `newTab?`, `display?` (`"button"` or `"text"`) | A button or a text link; only `https:` and same-origin URLs open |
 | `download_artifact` | `filename`, `mimeType`, `size`, `url` | A download card |
 | `request_original_attachment` | `attachmentId` | Internal: asks the widget to resend an original |
@@ -843,6 +860,23 @@ function is `validateAnswer(block, value)` in `@sentix-ai/protocol`.
 locked; it is awaited, and a listener may set `event.value` (or `event.files` for an upload) to change
 what is sent, for example to compress or join images. A replacement that breaks the block's rules is
 ignored. Upload answers use `type: "file"`.
+
+**Location answers** (`type: "location"`) carry the place in `event.location` (replace it to send
+another one; an invalid replacement is ignored) and never in `value`, which is only a short note such
+as "Shared my location" or the address the visitor typed. The server checks `message.location` against
+the `location_request` it sent (both numbers present, latitude -90 to 90, longitude -180 to 180, `name`
+and `address` at most 300 characters) and writes the place into the model's text and the stored history
+as one line, `Shared location: 12.9716, 77.5946 (Name, Address)`, built from the checked field. It is
+**personal data**: no server event or audit record carries it.
+
+**Form answers** (`type: "form"`) travel in `event.form` (replace it to send other answers; a
+replacement that breaks the form's rules is ignored), and `value` is only a short note. The server
+checks `message.form` against the `form` it sent: every field against its own rules (by the same
+`validateAnswer`, with the field's label in front of the problem), and a key that is not a field is
+refused. A form with only a `flowId` has no fields to check, so only its shape is checked (strings and
+lists of strings, at most 100 keys). The LLM server writes the checked answers into the model's text
+and the stored history as one line, `Submitted form: email: me@example.com; plan: pro`, each value
+flattened to one line. Personal data, like a location: no server event or audit record carries it.
 
 ---
 
@@ -947,7 +981,11 @@ Listed so nothing is mistaken for a promise.
   `TieredStore`): the server currently accepts only the built-in Web and WhatsApp channels.
 - **Protocol version negotiation** between widget and backend.
 - **WhatsApp:** enforcement of the 24-hour window and templates (the server never starts a chat),
-  location requests and Flows (planned in `plans/whatsapp-inputs.md`).
+  and compiling a whole guided flow into one WhatsApp Flow (a static Flow cannot branch on a choice or
+  loop back, so only a straight-line flow could be compiled; see `plans/whatsapp-inputs.md`).
+- **File fields in a form**, and a guided `form` node (a guided flow asks one question after another).
+- **Turning a typed address into a place** (geocoding): a `location_request` is answered with
+  coordinates; an address typed instead is plain text.
 - **Widget theming** beyond the accent color and a handful of strings; Shadow DOM isolation.
 - **Persisting agent identity and state** in a `StorageAdaptor`.
 - **Scanned or image-PDF compression** (needs a rendering library; use `attachmentCompressor`).

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { validateAnswer, effectiveTextValidations, MAX_ANSWER_LENGTH } from "./validate-answer.js";
-import type { AttachmentRequestBlock, OptionsBlock, TextInputBlock } from "./ui-schema.js";
+import { validateAnswer, effectiveTextValidations, isFormAnswer, isLocationAnswer, MAX_ANSWER_LENGTH } from "./validate-answer.js";
+import { MAX_LOCATION_TEXT_LENGTH, type AttachmentRequestBlock, type FormBlock, type LocationRequestBlock, type OptionsBlock, type TextInputBlock } from "./ui-schema.js";
 
 /** Shorthand: the rule code a failing answer reports, or `null` when it passes. */
 function code(block: TextInputBlock | OptionsBlock | AttachmentRequestBlock, value: unknown): string | null {
@@ -145,6 +145,98 @@ test("upload: required, count and per-file size", () => {
   assert.equal(code(many, [{ size: 1 }, { size: 2 * 1024 * 1024 }]), "maxSizeMB");
   assert.equal(code(many, [{ size: 1 }, { size: 1024 }]), null);
   assert.equal(code(many, "not files"), "type");
+});
+
+test("location_request: a good place passes, a missing one follows `required`", () => {
+  const block: LocationRequestBlock = { kind: "location_request", label: "Where are you?" };
+  assert.equal(validateAnswer(block, { latitude: 12.97, longitude: 77.59 }), null);
+  assert.equal(validateAnswer(block, { latitude: -90, longitude: 180, name: "Pole", address: "Nowhere" }), null);
+  assert.equal(validateAnswer(block, undefined)?.code, "required");
+  assert.equal(validateAnswer(block, null)?.code, "required");
+  assert.equal(validateAnswer({ ...block, required: false }, undefined), null);
+});
+
+test("location_request: out-of-range, non-numeric and oversized answers are refused", () => {
+  const block: LocationRequestBlock = { kind: "location_request", label: "Where are you?" };
+  assert.equal(validateAnswer(block, { latitude: 91, longitude: 0 })?.code, "type");
+  assert.equal(validateAnswer(block, { latitude: 0, longitude: -181 })?.code, "type");
+  assert.equal(validateAnswer(block, { latitude: Number.NaN, longitude: 0 })?.code, "type");
+  assert.equal(validateAnswer(block, { latitude: "12", longitude: "77" })?.code, "type");
+  assert.equal(validateAnswer(block, "12.97,77.59")?.code, "type");
+  assert.equal(validateAnswer(block, [1, 2])?.code, "type");
+  assert.equal(validateAnswer(block, { latitude: 1, longitude: 1, name: "x".repeat(MAX_LOCATION_TEXT_LENGTH + 1) })?.code, "type");
+  assert.equal(validateAnswer(block, { latitude: 1, longitude: 1, address: 5 })?.code, "type");
+});
+
+test("isLocationAnswer: only a well-formed place passes", () => {
+  assert.equal(isLocationAnswer({ latitude: 0, longitude: 0 }), true);
+  assert.equal(isLocationAnswer({ latitude: 0 }), false);
+  assert.equal(isLocationAnswer(null), false);
+  assert.equal(isLocationAnswer({ latitude: Infinity, longitude: 0 }), false);
+});
+
+const bookingForm: FormBlock = {
+  kind: "form",
+  label: "Book a visit",
+  fields: [
+    { key: "email", kind: "text_input", label: "Email", inputType: "email" },
+    { key: "plan", kind: "options", label: "Plan", options: [{ label: "Basic", value: "basic" }, { label: "Pro", value: "pro" }] },
+    { key: "days", kind: "options", label: "Days", multiple: true, required: false, options: [{ label: "Mon", value: "mon" }, { label: "Tue", value: "tue" }] },
+  ],
+};
+
+test("form: every field is checked by its own rules, and the problem names the field", () => {
+  assert.equal(validateAnswer(bookingForm, { email: "me@example.com", plan: "pro" }), null);
+  assert.equal(validateAnswer(bookingForm, { email: "me@example.com", plan: "pro", days: ["mon", "tue"] }), null);
+
+  const badEmail = validateAnswer(bookingForm, { email: "nope", plan: "pro" });
+  assert.equal(badEmail?.code, "pattern");
+  assert.match(badEmail?.message ?? "", /^Email: /);
+
+  const noPlan = validateAnswer(bookingForm, { email: "me@example.com" });
+  assert.equal(noPlan?.code, "required");
+  assert.match(noPlan?.message ?? "", /^Plan: /);
+
+  // A value the field did not offer is refused, whatever the client sent.
+  assert.equal(validateAnswer(bookingForm, { email: "me@example.com", plan: "gold" })?.code, "option");
+  // So is a key the form never asked.
+  assert.equal(validateAnswer(bookingForm, { email: "me@example.com", plan: "pro", admin: "yes" })?.code, "type");
+});
+
+test("form: nothing, or a shape that is not an answer, follows `required`", () => {
+  assert.equal(validateAnswer(bookingForm, undefined)?.code, "required");
+  assert.equal(validateAnswer({ ...bookingForm, required: false }, undefined), null);
+  assert.equal(validateAnswer(bookingForm, "text")?.code, "type");
+  assert.equal(validateAnswer(bookingForm, ["a"])?.code, "type");
+  assert.equal(validateAnswer(bookingForm, { email: 5 })?.code, "type");
+  assert.equal(validateAnswer(bookingForm, { email: { nested: true } })?.code, "type");
+});
+
+test("form: an optional form handed back blank counts as skipped", () => {
+  const optional: FormBlock = { ...bookingForm, required: false };
+  assert.equal(validateAnswer(optional, { email: "", plan: "", days: [] }), null);
+  // Part-filled is a real attempt and is held to every field's rules.
+  assert.equal(validateAnswer(optional, { email: "me@example.com" })?.code, "required");
+});
+
+test("form: a flowId-only form has no fields to check, so only its shape is checked", () => {
+  const external: FormBlock = { kind: "form", label: "Survey", flowId: "1234567890" };
+  assert.equal(validateAnswer(external, { anything: "goes", list: ["a", "b"] }), null);
+  assert.equal(validateAnswer(external, { anything: 5 })?.code, "type");
+  assert.equal(validateAnswer(external, undefined)?.code, "required");
+});
+
+test("isFormAnswer: bounded plain objects of strings and string arrays only", () => {
+  assert.equal(isFormAnswer({ a: "x", b: ["y"] }), true);
+  assert.equal(isFormAnswer({}), true);
+  assert.equal(isFormAnswer(null), false);
+  assert.equal(isFormAnswer([]), false);
+  assert.equal(isFormAnswer({ a: 1 }), false);
+  assert.equal(isFormAnswer({ a: [1] }), false);
+  assert.equal(isFormAnswer({ "": "x" }), false);
+  assert.equal(isFormAnswer({ a: "x".repeat(MAX_ANSWER_LENGTH + 1) }), false);
+  const many = Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`k${i}`, "v"]));
+  assert.equal(isFormAnswer(many), false);
 });
 
 test("a block that asks nothing is always valid", () => {
