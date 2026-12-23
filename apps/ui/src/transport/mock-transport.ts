@@ -335,7 +335,174 @@ export class MockTransport implements Transport {
         });
         break;
       }
-      // Turn 19+: everything above answered (or any further message) → final confirmation, no
+      // Turn 19: a location request (the browser's own geolocation prompt, typed-address fallback).
+      case 18: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Where should the technician come?" });
+        emit({ type: "ui", block: { kind: "location_request", label: "Share the visit location", required: false } });
+        break;
+      }
+      // Turn 20: a form, i.e. several questions with one Submit (an optional one, so Skip shows).
+      case 19: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Please fill in these contact details." });
+        emit({
+          type: "ui",
+          block: {
+            kind: "form",
+            label: "Contact details",
+            required: false,
+            fields: [
+              { key: "email", kind: "text_input", label: "Email", inputType: "email" },
+              { key: "visit", kind: "text_input", label: "Visit date", inputType: "date" },
+              { key: "notes", kind: "text_input", label: "Notes", inputType: "multiline", required: false, validations: { maxLength: 200 } },
+              { key: "plan", kind: "options", label: "Plan", options: [{ label: "Basic", value: "basic" }, { label: "Pro", value: "pro" }] },
+              { key: "extras", kind: "options", label: "Extras", multiple: true, required: false, options: [{ label: "Express", value: "express" }, { label: "Weekend", value: "weekend" }] },
+            ],
+          },
+        });
+        break;
+      }
+      // Turn 21: single pick as a dropdown (always has its own Submit, so the pick can be checked).
+      case 20: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Which city is the visit in?" });
+        emit({
+          type: "ui",
+          block: {
+            kind: "options",
+            label: "City (dropdown)",
+            display: "select",
+            options: [
+              { label: "Bengaluru", value: "blr" },
+              { label: "Mumbai", value: "bom" },
+              { label: "Delhi", value: "del" },
+              { label: "Chennai", value: "maa" },
+            ],
+          },
+        });
+        break;
+      }
+      // Turn 22: single pick as a type-to-filter combobox, with a pre-selected default.
+      case 21: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "And which country?" });
+        emit({
+          type: "ui",
+          block: {
+            kind: "options",
+            label: "Country (searchable)",
+            display: "select",
+            searchable: true,
+            defaultValue: "in",
+            options: [
+              { label: "India", value: "in" },
+              { label: "Indonesia", value: "id" },
+              { label: "Ireland", value: "ie" },
+              { label: "Italy", value: "it" },
+              { label: "Japan", value: "jp" },
+              { label: "Singapore", value: "sg" },
+            ],
+          },
+        });
+        break;
+      }
+      // Turn 23: several picks in a searchable dropdown (removable pills), with a min and a max.
+      case 22: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Which languages can the technician speak? Pick two or three." });
+        emit({
+          type: "ui",
+          block: {
+            kind: "options",
+            label: "Languages (searchable, multiple)",
+            display: "select",
+            searchable: true,
+            multiple: true,
+            validations: { min: 2, max: 3 },
+            options: [
+              { label: "English", value: "en" },
+              { label: "Hindi", value: "hi" },
+              { label: "Kannada", value: "kn" },
+              { label: "Tamil", value: "ta" },
+              { label: "Telugu", value: "te" },
+            ],
+          },
+        });
+        break;
+      }
+      // Turn 24: tap-to-answer list with a muted description under each option.
+      case 23: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "How should we contact you about the visit?" });
+        emit({
+          type: "ui",
+          block: {
+            kind: "options",
+            label: "Contact method (list with descriptions)",
+            options: [
+              { label: "WhatsApp", value: "whatsapp", description: "Fastest, replies within minutes" },
+              { label: "Phone call", value: "call", description: "Between 9 am and 6 pm" },
+              { label: "Email", value: "email", description: "Within one working day" },
+            ],
+          },
+        });
+        break;
+      }
+      // Turn 25: an optional text question with a pre-filled default (shows Skip).
+      case 24: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Is there a name we should ask for on arrival?" });
+        emit({
+          type: "ui",
+          block: { kind: "text_input", label: "Name on the door (optional)", required: false, defaultValue: "Reception", validations: { maxLength: 30 } },
+        });
+        break;
+      }
+      // Turn 26: photos that the widget joins into one picture before sending.
+      case 25: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Add up to four photos. We will join them into one picture." });
+        emit({
+          type: "ui",
+          block: {
+            kind: "attachment_request",
+            label: "Photos to join",
+            accept: "image",
+            multiple: true,
+            validations: { max: 4, maxSizeMB: 10 },
+            combine: { maxFiles: 4, format: "webp", direction: "vertical", gap: 8, numbered: true },
+          },
+        });
+        break;
+      }
+      // Turn 27: the two looks of a link (button and plain text link), in one reply.
+      case 26: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Some links that might help." });
+        emit({ type: "ui", block: { kind: "link_button", label: "Open the help centre", url: "https://example.com/help", display: "button" } });
+        emit({ type: "ui", block: { kind: "link_button", label: "Read the warranty terms", url: "https://example.com/warranty", display: "text", newTab: true } });
+        break;
+      }
+      // Turn 28+: everything above answered (or any further message) → final confirmation, no
       // further UI block — a plain conversational close.
       default: {
         emit({ type: "status", label: "Confirming…" });

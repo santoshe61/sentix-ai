@@ -147,6 +147,9 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
     if (value !== undefined) current[field.key] = value;
   }
   const issue = validateAnswer(block, current);
+  /** An optional form with nothing filled in is valid (it counts as skipped), but sending it as
+   *  an "answer" would only duplicate Skip, so Submit waits until something is entered. */
+  const nothingEntered = block.required === false && Object.keys(current).length === 0;
 
   /** The problem to show under one field: only once touched, and only that field's own. */
   const problemOf = (field: FormField): string | undefined => {
@@ -255,7 +258,7 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          if (issue === null) onSubmit(current, text("formSubmittedText"));
+          if (issue === null && !nothingEntered) onSubmit(current, text("formSubmittedText"));
         }}
       >
         {fields.map((field) => {
@@ -275,7 +278,7 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
             </div>
           );
         })}
-        <button type="submit" class="cb-card-submit-wide" style={{ background: primaryColor }} title={issue ? issue.message : text("formSubmit")} disabled={issue !== null}>
+        <button type="submit" class="cb-card-submit-wide" style={{ background: primaryColor }} title={issue ? issue.message : text("formSubmit")} disabled={issue !== null || nothingEntered}>
           {text("formSubmit")}
         </button>
         {block.required === false && (

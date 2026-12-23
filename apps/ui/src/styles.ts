@@ -161,7 +161,7 @@ export const WIDGET_STYLES = `
 
 /* UI block cards (text_input / options / attachment_request / download_artifact) */
 .cb-card { max-width: 76%; background: var(--cb-surface); border: 1px solid var(--cb-border); border-radius: 12px; padding: 10px 12px; }
-.cb-card-label { font-size: 11px; font-weight: 700; color: var(--cb-text-muted); text-transform: uppercase; letter-spacing: .03em; margin-bottom: 7px; }
+.cb-card-label { font-size: 11px; font-weight: 500; color: var(--cb-text-muted); letter-spacing: .03em; margin-bottom: 7px; }
 .cb-card-hint { font-size: 10.5px; color: var(--cb-text-muted); margin-top: 4px; }
 .cb-card-form { display: flex; align-items: center; gap: 8px; background: var(--cb-surface-muted); border-radius: 8px; padding: 6px 6px 6px 10px; }
 .cb-card-form-multiline { align-items: flex-end; }
@@ -230,7 +230,7 @@ export const WIDGET_STYLES = `
 .cb-card-submit-wide:disabled { opacity: .4; cursor: default; filter: none; }
 
 /* form block: several questions, one Submit */
-.cb-form { display: flex; flex-direction: column; gap: 10px; }
+.cb-form { display: flex; flex-direction: column; gap: 10px; width: 280px; max-width: 100%; }
 .cb-form-field { display: flex; flex-direction: column; gap: 4px; }
 .cb-form-field-label { font-size: 12px; font-weight: 600; color: var(--cb-text); }
 .cb-form-control { display: flex; align-items: center; background: var(--cb-surface-muted); border-radius: 8px; padding: 7px 10px; }
@@ -313,9 +313,9 @@ export const WIDGET_STYLES = `
 /** Idempotent — safe to call once per widget instance even when several instances share a page,
  *  guarded by a fixed element id so the stylesheet is only ever injected once. */
 export function injectStyles(): void {
-  if (document.getElementById("chatbot-widget-styles")) return;
-  const style = document.createElement("style");
-  style.id = "chatbot-widget-styles";
-  style.textContent = WIDGET_STYLES;
-  document.head.appendChild(style);
+   if (document.getElementById("chatbot-widget-styles")) return;
+   const style = document.createElement("style");
+   style.id = "chatbot-widget-styles";
+   style.textContent = WIDGET_STYLES;
+   document.head.appendChild(style);
 }
