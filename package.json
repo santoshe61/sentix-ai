@@ -21,8 +21,8 @@
   },
   "devDependencies": {
     "@changesets/cli": "^3.2.0",
-    "turbo": "^2.1.0",
-    "typescript": "^5.6.0"
+    "turbo": "^2.11.17",
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": ">=22.5.0"
