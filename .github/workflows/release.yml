@@ -42,15 +42,21 @@ jobs:
       # Packs apps/api and installs the tarball into a clean project before anything is published.
       - run: npm run release:verify
 
-      - uses: changesets/action@v1
+      # Pinned to an exact v2 tag (the action has no floating `v2` tag). v2 is needed because
+      # @changesets/cli v3 no longer prints the `New tag:` lines that v1 scraped to decide what was
+      # published: with v1 the package reached npm but no git tag and no GitHub release was made
+      # (0.0.1 and 0.0.2). v2 reads the CLI's own output file instead. Its inputs are renamed:
+      # version -> version-script, publish -> publish-script, title -> pr-title,
+      # commit -> commit-message, createGithubReleases -> create-github-releases. The token is
+      # the default `github-token` input, so no GITHUB_TOKEN env line is needed.
+      - uses: changesets/action@v2.2.0
         with:
-          version: npm run version
-          publish: npm run release
-          title: "Version Packages"
-          commit: "Version Packages"
-          createGithubReleases: true
+          version-script: npm run version
+          publish-script: npm run release
+          pr-title: "Version Packages"
+          commit-message: "Version Packages"
+          create-github-releases: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           # setup-node (registry-url above) writes its own npm config that reads NODE_AUTH_TOKEN
           # and tells npm to use it instead of ~/.npmrc. Without this line it holds a placeholder
