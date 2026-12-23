@@ -148,8 +148,10 @@ test("call me back: a bad number is re-asked, a good one is saved and used", asy
   assert.ok(field, "a text input is shown");
   assert.equal(field.inputType, "mobile");
 
-  assert.deepEqual(texts(await turn({ text: "12345" })), ["That does not look like a 10-digit mobile number."]);
-  assert.deepEqual(texts(await turn({ text: "98765 43210" })), ["Thanks. We will call 98765 43210 within one working day."]);
+  // Too short and wrong shape: the built-in mobile rule refuses both before any flow code runs.
+  assert.deepEqual(texts(await turn({ text: "12345" })), ["Use at least 10 characters."]);
+  assert.deepEqual(texts(await turn({ text: "5876543210" })), ["That answer is not in the expected format."]);
+  assert.deepEqual(texts(await turn({ text: "9876543210" })), ["Thanks. We will call 9876543210 within one working day."]);
 });
 
 test("free text routes by keyword, and an action is only suggested, never run", async () => {

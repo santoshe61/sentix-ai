@@ -59,6 +59,29 @@ export class WidgetEventBus {
   }
 
   /**
+   * Like `emit`, but waits for each listener, one after the other in registration order, so a
+   * listener may be `async` and may change the payload object before the next listener (and the
+   * caller) sees it. Used for the one event whose listeners are allowed to change what happens
+   * next: `FormEvent`'s `"answered"` stage.
+   *
+   * A listener that throws or rejects is logged and skipped: a broken host handler must never
+   * stop a visitor's answer from being sent, it just does not get to change it.
+   * @param event - The event name to fire.
+   * @param payload - The payload object handed (by reference) to every listener in turn.
+   */
+  async emitAwaited<K extends WidgetEventName>(event: K, payload: WidgetEventMap[K]): Promise<void> {
+    const list = this.listeners[event];
+    if (!list) return;
+    for (const fn of [...list]) {
+      try {
+        await fn(payload);
+      } catch (error) {
+        console.error(`[chatbot] a "${event}" listener failed and was skipped:`, error);
+      }
+    }
+  }
+
+  /**
    * Drops every registered listener for every event. Called from `ChatbotWidget.destroy()` — see
    * the design doc → "## Method surface": destroy() must "clear listeners/state" so a
    * host page that destroys and re-mounts the same widget instance (common in SPA

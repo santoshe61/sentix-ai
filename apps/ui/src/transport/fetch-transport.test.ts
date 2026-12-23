@@ -68,7 +68,7 @@ describe("FetchTransport", () => {
   });
 
   it("drops a malformed frame without throwing or losing the frames around it", async () => {
-    const good1 = `data: ${JSON.stringify({ conversationId: "conv-1", turnId: "turn-1", turnSequence: 0, timestamp: "t", event: { type: "status", label: "Thinking…" } })}\n\n`;
+    const good1 = `data: ${JSON.stringify({ conversationId: "conv-1", turnId: "turn-1", turnSequence: 0, timestamp: "t", event: { type: "status", label: "Typing…" } })}\n\n`;
     const bad = "data: {not json\n\n";
     const good2 = `data: ${JSON.stringify({ conversationId: "conv-1", turnId: "turn-1", turnSequence: 1, timestamp: "t", event: { type: "done", turnId: "turn-1" } })}\n\n`;
     stubFetch(new Response(sseBody(good1 + bad + good2), { status: 200 }));
@@ -228,7 +228,7 @@ describe("FetchTransport", () => {
     });
 
     it("keeps polling while resume reports state: running, then finishes on completed", async () => {
-      const statusMessage: ChatStreamMessage = { conversationId: "conv-1", turnId: "turn-1", turnSequence: 0, timestamp: "t", event: { type: "status", label: "Thinking…" } };
+      const statusMessage: ChatStreamMessage = { conversationId: "conv-1", turnId: "turn-1", turnSequence: 0, timestamp: "t", event: { type: "status", label: "Typing…" } };
       const doneMessage: ChatStreamMessage = { conversationId: "conv-1", turnId: "turn-1", turnSequence: 1, timestamp: "t", event: { type: "done", turnId: "turn-1" } };
       let resumeCalls = 0;
 

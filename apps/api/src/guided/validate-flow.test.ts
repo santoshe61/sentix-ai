@@ -153,3 +153,93 @@ test("validateFlow: throws one error listing every problem", () => {
     assert.ok(error.message.includes("nope") && error.message.includes("handoff"));
   }
 });
+
+// ---------------------------------------------------------------------------------------------
+// Shared input fields on nodes
+// ---------------------------------------------------------------------------------------------
+
+/** A valid two-node flow; each test swaps one node for the case it checks. */
+function flowWith(node: GuidedFlow["nodes"][string]): GuidedFlow {
+  return {
+    start: "start",
+    onUnmatched: "start",
+    nodes: {
+      start: { kind: "message", text: "Hi", options: [{ label: "Go", value: "go", next: "n" }] },
+      n: node,
+      end: { kind: "end", text: "Bye" },
+    },
+  };
+}
+
+test("validateFlow: a message node accepts display select, searchable, a default and validations", () => {
+  const flow = flowWith({
+    kind: "message",
+    text: "City?",
+    display: "select",
+    searchable: true,
+    defaultValue: "a",
+    options: [{ label: "A", value: "a", next: "end" }],
+  });
+  assert.deepEqual(collectFlowProblems(flow).filter((p) => !p.includes("unreachable")), []);
+});
+
+test("validateFlow: searchable without display select, and a default that is not an option, are reported", () => {
+  const flow = flowWith({
+    kind: "message",
+    text: "City?",
+    searchable: true,
+    defaultValue: "zzz",
+    options: [{ label: "A", value: "a", next: "end" }],
+  });
+  const problems = collectFlowProblems(flow);
+  assert.ok(problems.some((p) => p.includes('searchable only applies with display "select"')));
+  assert.ok(problems.some((p) => p.includes("options is not valid")));
+});
+
+test("validateFlow: a multiple message node needs save and next, and its options need no next", () => {
+  const good = flowWith({
+    kind: "message",
+    text: "Pick",
+    multiple: true,
+    save: "picked",
+    next: "end",
+    options: [{ label: "A", value: "a" }, { label: "B", value: "b" }],
+  });
+  assert.deepEqual(collectFlowProblems(good), []);
+
+  const bad = flowWith({
+    kind: "message",
+    text: "Pick",
+    multiple: true,
+    save: "",
+    next: "nowhere",
+    options: [{ label: "A", value: "a" }],
+  });
+  const problems = collectFlowProblems(bad);
+  assert.ok(problems.some((p) => p.includes('needs a non-empty "save" key')));
+  assert.ok(problems.some((p) => p.includes('unknown node "nowhere"')));
+});
+
+test("validateFlow: ask input and attach validations go through the protocol's own shape guard", () => {
+  const ask = (input: Record<string, unknown>) => flowWith({ kind: "ask", prompt: "Q", input: input as never, save: "q", next: "end" });
+  assert.deepEqual(collectFlowProblems(ask({ validations: { pattern: "[0-9]+", maxLength: 6 }, required: false })), []);
+  assert.ok(collectFlowProblems(ask({ validations: { pattern: "([" } })).some((p) => p.includes("input is not valid")));
+  // The old flat keys are refused, with a pointer to where they went.
+  assert.ok(collectFlowProblems(ask({ maxLength: 6 })).some((p) => p.includes("validations")));
+
+  const attach = (extra: Record<string, unknown>) =>
+    flowWith({ kind: "attach", prompt: "Photos", accept: "image", onFiles: async () => ({}), targets: ["end"], ...extra } as never);
+  assert.deepEqual(collectFlowProblems(attach({ multiple: true, validations: { max: 3, maxSizeMB: 5 } })), []);
+  assert.ok(collectFlowProblems(attach({ maxFiles: 3 })).some((p) => p.includes('"maxFiles" was removed, use validations.max')));
+  assert.ok(collectFlowProblems(attach({ maxSizeMB: 5 })).some((p) => p.includes('"maxSizeMB" was removed, use validations.maxSizeMB')));
+});
+
+test("validateFlow: a locate node needs a save key and a real next, and its edge counts", () => {
+  const locate = (extra: Record<string, unknown>) =>
+    flowWith({ kind: "locate", prompt: "Where?", save: "place", next: "end", ...extra } as never);
+  assert.deepEqual(collectFlowProblems(locate({})), []);
+  assert.deepEqual(collectFlowProblems(locate({ required: false })), []);
+  assert.ok(collectFlowProblems(locate({ save: "" })).some((p) => p.includes("needs a non-empty \"save\" key")));
+  assert.ok(collectFlowProblems(locate({ next: "nowhere" })).some((p) => p.includes('unknown node "nowhere"')));
+  assert.ok(collectFlowProblems(locate({ required: "yes" })).some((p) => p.includes("location request is not valid")));
+});

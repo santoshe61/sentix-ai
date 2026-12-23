@@ -20,7 +20,8 @@ caller wants free-form answers or tool calling, that is `createChatbotServer`, n
    short label, an optional one-line description (shown muted under the label), and a few
    keywords visitors might type instead of tapping (`phrases`).
 2. **For each branch, how does it end?** Information only (an `end` node), a question to answer
-   (`ask`), files to collect (`attach`), or something to run against the caller's own system
+   (`ask`), files to collect (`attach`), a place to share (`locate`, saved as
+   `{ latitude, longitude }` in `ctx.fields`), or something to run against the caller's own system
    (`action`)?
 3. **Which branches need a login?** (`requiresAuth: true`.) If any, the flow needs
    `authRequired: { text, linkLabel, linkUrl }`, and the deployment needs a `verifyAuth` that
@@ -30,7 +31,14 @@ caller wants free-form answers or tool calling, that is `createChatbotServer`, n
 5. **Files.** Which types (`accept`), how many, the size limit? Should several photos be merged
    into one picture (`combine`)? Can the visitor skip?
 6. **Questions.** For each `ask`: the field key (`save`), the input type (`text`, `mobile`,
-   `email`, ...), and what makes an answer invalid (the `validate` message).
+   `email`, ...), whether it is optional (`required: false`), and what makes an answer invalid:
+   prefer the declarative `validations` (`pattern` matching the whole answer, `min`, `max`,
+   `minLength`, `maxLength`, ...), which the widget and the server both enforce; use the `validate`
+   message only for rules code must decide. Built-in types (`email`, `mobile`, `tel`) already carry
+   their own pattern.
+   For a pick from a long list, use a `message` node with `display: "select"` (and `searchable`);
+   for several picks, `multiple: true` with `save` and `next`. Upload limits go in
+   `validations: { min, max, maxSizeMB }` (there is no `maxFiles` any more).
 7. **Where the file should go.** Default suggestion: `flows/<name>.ts` in the calling project.
 
 ## What to generate

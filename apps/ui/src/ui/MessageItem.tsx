@@ -1,11 +1,20 @@
 import { Fragment, h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type {
-  AttachmentRequestBlock,
-  DownloadArtifactBlock,
-  LinkButtonBlock,
-  OptionsBlock,
-  TextInputBlock,
+import {
+  DEFAULT_TEL_NUMBER_PATTERN,
+  TEL_CODE_PATTERN,
+  acceptToMimePatterns,
+  effectiveTextValidations,
+  validateAnswer,
+  type AttachmentRequestBlock,
+  type DownloadArtifactBlock,
+  type FormAnswer,
+  type FormBlock,
+  type LinkButtonBlock,
+  type LocationAnswer,
+  type LocationRequestBlock,
+  type OptionsBlock,
+  type TextInputBlock,
 } from "@sentix-ai/protocol";
 import type { AttachmentsFeatureConfig } from "@sentix-ai/types";
 import type { WidgetState, TranscriptItem } from "../state.js";
@@ -14,14 +23,21 @@ import { combineImages, describeCombineFailure } from "../combine-images.js";
 import { safeLinkUrl } from "../link-url.js";
 import { ChatBubbleIcon, CheckIcon, CloseIcon, DownloadIcon } from "./icons.js";
 import { FormattedText } from "./FormattedText.js";
+import { SelectCard } from "./SelectInput.js";
+import { LocationCard } from "./LocationCard.js";
+import { FormCard } from "./FormCard.js";
 
 interface MessageItemProps {
   item: TranscriptItem;
   agentIdentity: WidgetState["agentIdentity"];
   primaryColor: string;
   /** @param files - Present only when answering an `attachment_request` block — the real,
-   *   already client-optimized files the user picked. */
-  onAnswerBlock: (itemId: string, value: unknown, displayText: string, files?: OptimizedAttachment[]) => void;
+   *   already reviewed and client-optimized files the user picked. */
+  onAnswerBlock: (itemId: string, value: unknown, displayText: string, files?: OptimizedAttachment[]) => void | Promise<void>;
+  /** Called by an `attachment_request` card on Send, before anything is done to the files: lets
+   *  the host's `FormEvent` listeners change them (see `ChatbotWidgetImpl.reviewFiles`). Resolves
+   *  to the files to carry on with. When missing, the files go on unchanged. */
+  onReviewFiles?: (itemId: string, files: File[]) => Promise<File[]>;
   /** `features.attachments`, forwarded from `Window.tsx`/`MessageList.tsx` — see
    *  `attachment-optimize.ts`'s `optimizeAttachment`. Only reaches `AttachmentCard` (the
    *  `attachment_request` block renderer); other block kinds ignore it. */
@@ -38,7 +54,7 @@ interface MessageItemProps {
  * sharing the same "agent avatar + bubble" outer shell, so splitting further would mostly
  * duplicate that shell across files rather than remove real duplication.
  */
-export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, attachments, onRetry, strings }: MessageItemProps) {
+export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, onReviewFiles, attachments, onRetry, strings }: MessageItemProps) {
   switch (item.kind) {
     case "system_notice":
       return (
@@ -87,7 +103,7 @@ export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, 
       return (
         <div class="cb-row">
           <AgentAvatar agentIdentity={agentIdentity} primaryColor={primaryColor} />
-          <UiBlockCard item={item} primaryColor={primaryColor} onAnswerBlock={onAnswerBlock} attachments={attachments} strings={strings} />
+          <UiBlockCard item={item} primaryColor={primaryColor} onAnswerBlock={onAnswerBlock} onReviewFiles={onReviewFiles} attachments={attachments} strings={strings} />
         </div>
       );
 
@@ -132,12 +148,14 @@ function UiBlockCard({
   item,
   primaryColor,
   onAnswerBlock,
+  onReviewFiles,
   attachments,
   strings,
 }: {
   item: Extract<TranscriptItem, { kind: "ui_block" }>;
   primaryColor: string;
   onAnswerBlock: MessageItemProps["onAnswerBlock"];
+  onReviewFiles?: MessageItemProps["onReviewFiles"];
   attachments?: AttachmentsFeatureConfig;
   strings?: Record<string, string>;
 }) {
@@ -154,15 +172,7 @@ function UiBlockCard({
       const b = block as TextInputBlock;
       return (
         <TextInputCard
-          label={b.label}
-          placeholder={b.placeholder}
-          inputType={b.inputType}
-          min={b.min}
-          max={b.max}
-          step={b.step}
-          maxLength={b.maxLength}
-          minLength={b.minLength}
-          pattern={b.pattern}
+          block={b}
           answer={answer as string | number | undefined}
           locked={locked}
           onSubmit={(value, displayText) => onAnswerBlock(item.id, value, displayText)}
@@ -172,11 +182,23 @@ function UiBlockCard({
 
     case "options": {
       const b = block as OptionsBlock;
+      // `display: "select"` is a dropdown with its own Submit button (single or multiple, with an
+      // optional search box); anything else is the list of buttons.
+      if (b.display === "select") {
+        return (
+          <SelectCard
+            block={b}
+            answer={answer as string | string[] | undefined}
+            locked={locked}
+            primaryColor={primaryColor}
+            strings={strings}
+            onSubmit={(value, displayText) => onAnswerBlock(item.id, value, displayText)}
+          />
+        );
+      }
       return (
         <OptionsCard
-          label={b.label}
-          options={b.options}
-          multiple={b.multiple}
+          block={b}
           answer={answer as string | string[] | undefined}
           locked={locked}
           primaryColor={primaryColor}
@@ -189,21 +211,47 @@ function UiBlockCard({
       const b = block as AttachmentRequestBlock;
       return (
         <AttachmentCard
-          label={b.label}
-          accept={b.accept}
-          multiple={b.multiple}
-          maxFiles={b.maxFiles}
-          maxSizeMB={b.maxSizeMB}
-          combine={b.combine}
+          block={b}
           strings={strings}
           answer={answer as string[] | undefined}
           locked={locked}
           primaryColor={primaryColor}
           attachments={attachments}
+          onReview={onReviewFiles ? (files) => onReviewFiles(item.id, files) : undefined}
           onSubmit={(files) => {
             const fileNames = files.map((f) => f.file.name);
             onAnswerBlock(item.id, fileNames, fileNames.join(", "), files);
           }}
+        />
+      );
+    }
+
+    case "location_request": {
+      const b = block as LocationRequestBlock;
+      return (
+        <LocationCard
+          block={b}
+          answer={answer as LocationAnswer | string | undefined}
+          locked={locked}
+          primaryColor={primaryColor}
+          strings={strings}
+          // A place, a typed address (a string), or nothing (the question was skipped).
+          onSubmit={(value, displayText) => onAnswerBlock(item.id, value, displayText)}
+        />
+      );
+    }
+
+    case "form": {
+      const b = block as FormBlock;
+      return (
+        <FormCard
+          block={b}
+          answer={answer as FormAnswer | undefined}
+          locked={locked}
+          primaryColor={primaryColor}
+          strings={strings}
+          // Every field's answer by key, or nothing (an optional form that was skipped).
+          onSubmit={(value, displayText) => onAnswerBlock(item.id, value, displayText)}
         />
       );
     }
@@ -241,6 +289,14 @@ function UiBlockCard({
         );
       }
       const newTab = b.newTab !== false;
+      // `display: "text"` is an ordinary text link in the conversation, not a filled button.
+      if (b.display === "text") {
+        return (
+          <a class="cb-link-text" href={href} target={newTab ? "_blank" : "_self"} rel="noopener noreferrer" style={{ color: primaryColor }}>
+            {b.label}
+          </a>
+        );
+      }
       return (
         <a
           class="cb-link-button"
@@ -273,45 +329,20 @@ function UiBlockCard({
  *  separately below; the `"text"`/undefined default falls through to `"text"`. */
 const NATIVE_INPUT_TYPES = new Set(["number", "date", "month", "week", "time", "range", "email", "url"]);
 
-/** Loose but real email shape check: local-part "@" domain-with-at-least-one-dot. Native
- *  `type="email"` constraint validation alone accepts things like "ss@ss" — it only requires an
- *  "@", not an actual domain — which is why an explicit default pattern is worth having here
- *  even though `pattern` is already an author-overridable field. */
-const DEFAULT_EMAIL_PATTERN = "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$";
-/** 10 digits, first digit 6–9 — the standard shape for an Indian mobile number. */
-const DEFAULT_MOBILE_PATTERN = "^[6-9][0-9]{9}$";
-/** No strict shape requirement (country/STD codes vary in length worldwide) — just digits,
- *  spaces and a leading "+", 6–12 digits' worth. Only used when the block doesn't supply its own
- *  `pattern` for a `"tel"` field's number half. */
-const DEFAULT_TEL_NUMBER_PATTERN = "^[0-9 -]{6,15}$";
 /** Recognizes a URL that already states its scheme ("https://", "mailto:", ...) — anything else
  *  gets "https://" prepended before validation/submission, see the url-normalization comment
  *  below for why. */
 const HAS_URL_SCHEME = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//;
 
 function TextInputCard({
-  label,
-  placeholder,
-  inputType,
-  min,
-  max,
-  step,
-  maxLength,
-  minLength,
-  pattern,
+  block,
   answer,
   locked,
   onSubmit,
 }: {
-  label: string;
-  placeholder?: string;
-  inputType?: TextInputBlock["inputType"];
-  min?: TextInputBlock["min"];
-  max?: TextInputBlock["max"];
-  step?: number;
-  maxLength?: number;
-  minLength?: number;
-  pattern?: string;
+  /** The block as sent. Its `inputType`, `placeholder`, `required`, `defaultValue` and
+   *  `validations` drive the field, the native attributes and the disabled state of Submit. */
+  block: TextInputBlock;
   /** `number` only for a previously-submitted `"number"`/`"range"` answer (see the submit
    *  handler's type coercion below) — every other `inputType` answers as a plain string. */
   answer?: string | number;
@@ -324,40 +355,58 @@ function TextInputCard({
    *   independent of `value`'s type. */
   onSubmit: (value: string | number, displayText: string) => void;
 }) {
+  const { inputType, label, placeholder } = block;
   const isRange = inputType === "range";
   const isMultiline = inputType === "multiline";
   const isTelSplit = inputType === "tel";
   const isMobile = inputType === "mobile";
   const isNumeric = inputType === "number" || isRange;
 
-  const [value, setValue] = useState(
-    answer !== undefined ? String(answer) : isRange ? String(min ?? 0) : "",
-  );
+  // The block's own rules with the input type's built-in defaults filled in (an email pattern, a
+  // 10-digit mobile number). These feed the native attributes below AND `validateAnswer`, so what
+  // the browser enforces and what Submit's disabled state / the server check agree.
+  const rules = effectiveTextValidations(inputType, block.validations);
+  const { min, max, step, maxLength, minLength } = rules;
+  const required = block.required !== false;
+
+  // A previously submitted answer wins, then the block's own default, then a range's lowest value.
+  const startText = answer !== undefined ? String(answer) : block.defaultValue !== undefined ? String(block.defaultValue) : undefined;
+  const [value, setValue] = useState(startText ?? (isRange ? String(min ?? 0) : ""));
   // The split tel UI has its own two-piece state instead of the single `value` above — combined
   // into one string only at submit time (and here at mount, split back apart from a previously
   // submitted `answer` — see the same "remount after close/reopen" scenario noted on OptionsCard).
   // Tel/mobile answers are always strings (never the numeric-coerced case above), so no `typeof`
-  // guard is needed before calling `.split` on `answer` here.
-  const [telCode, setTelCode] = useState(() => (isTelSplit && answer ? String(answer).split(" ")[0] : "+91"));
-  const [telNumber, setTelNumber] = useState(() => (isTelSplit && answer ? String(answer).split(" ").slice(1).join(" ") : ""));
+  // guard is needed before calling `.split` on the start text here.
+  const [telCode, setTelCode] = useState(() => (isTelSplit && startText ? startText.split(" ")[0] : "+91"));
+  const [telNumber, setTelNumber] = useState(() => (isTelSplit && startText ? startText.split(" ").slice(1).join(" ") : ""));
 
   const htmlInputType = isMobile ? "tel" : inputType && NATIVE_INPUT_TYPES.has(inputType) ? inputType : "text";
-  const effectivePattern = pattern ?? (inputType === "email" ? DEFAULT_EMAIL_PATTERN : isMobile ? DEFAULT_MOBILE_PATTERN : isTelSplit ? DEFAULT_TEL_NUMBER_PATTERN : undefined);
-  const effectiveMaxLength = maxLength ?? (isMobile ? 10 : undefined);
-  const effectiveMinLength = minLength ?? (isMobile ? 10 : undefined);
 
   const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const submit = (e: Event) => {
-    e.preventDefault();
-    let finalValue = isTelSplit ? `${telCode.trim()} ${telNumber.trim()}`.trim() : value.trim();
-
+  /** What would be submitted right now, as text: the split phone number joined (an untouched
+   *  number half counts as no answer, so an optional phone can be skipped), URLs given the
+   *  "https://" a visitor leaves out. The same string is validated and submitted. */
+  const currentText = (): string => {
+    let text = isTelSplit ? (telNumber.trim() ? `${telCode.trim()} ${telNumber.trim()}` : "") : value.trim();
     // URLs: a normal user types "abc.com", not "https://abc.com" — native type="url" validation
     // rejects the former (it requires an explicit scheme) even though it's exactly what most
     // people mean. Fix the value before validating instead of just rejecting what they typed.
-    if (inputType === "url" && finalValue && !HAS_URL_SCHEME.test(finalValue)) {
-      finalValue = `https://${finalValue}`;
+    if (inputType === "url" && text && !HAS_URL_SCHEME.test(text)) text = `https://${text}`;
+    return text;
+  };
+
+  // Submit is disabled until the answer passes the same check a server runs (`validateAnswer`),
+  // so the user sees what is wrong while typing instead of after pressing the button.
+  const pendingText = currentText();
+  const issue = validateAnswer(block, isNumeric && pendingText !== "" ? Number(pendingText) : pendingText);
+
+  const submit = (e: Event) => {
+    e.preventDefault();
+    if (issue !== null) return;
+    const finalValue = currentText();
+    if (inputType === "url" && finalValue !== value.trim()) {
       setValue(finalValue);
       if (inputRef.current) inputRef.current.value = finalValue; // sync the DOM before reportValidity reads it
     }
@@ -367,7 +416,11 @@ function TextInputCard({
     // browser's own inline validation bubble on the offending field(s). Zero-dependency: no
     // validation library needed for what the platform already does natively.
     if (!formRef.current?.reportValidity()) return;
-    if (!finalValue) return;
+    // An empty answer only gets here for an optional question, which the user chose to skip.
+    if (!finalValue) {
+      onSubmit("", "");
+      return;
+    }
 
     // Number/range answers submit as a real `number` — FormEvent.value and TranscriptItem.answer
     // otherwise carried the raw <input> DOM string forever, which is technically correct (every
@@ -398,8 +451,9 @@ function TextInputCard({
               value={value}
               placeholder={placeholder}
               rows={3}
-              maxLength={effectiveMaxLength}
-              minLength={effectiveMinLength}
+              required={required}
+              maxLength={maxLength}
+              minLength={minLength}
               onInput={(e) => setValue((e.target as HTMLTextAreaElement).value)}
             />
           ) : isRange ? (
@@ -425,7 +479,7 @@ function TextInputCard({
                 value={telCode}
                 placeholder="+91"
                 maxLength={4}
-                pattern="^\+?[0-9]{1,4}$"
+                pattern={TEL_CODE_PATTERN}
                 title="Country/STD code"
                 onInput={(e) => setTelCode((e.target as HTMLInputElement).value)}
               />
@@ -434,7 +488,8 @@ function TextInputCard({
                 type="tel"
                 value={telNumber}
                 placeholder={placeholder ?? "Phone number"}
-                pattern={effectivePattern}
+                required={required}
+                pattern={rules.pattern ?? DEFAULT_TEL_NUMBER_PATTERN}
                 maxLength={maxLength}
                 minLength={minLength}
                 title="Phone number"
@@ -452,13 +507,14 @@ function TextInputCard({
               min={min}
               max={max}
               step={step}
-              maxLength={effectiveMaxLength}
-              minLength={effectiveMinLength}
-              pattern={effectivePattern}
+              required={required}
+              maxLength={maxLength}
+              minLength={minLength}
+              pattern={rules.pattern}
               onInput={(e) => setValue((e.target as HTMLInputElement).value)}
             />
           )}
-          <button type="submit" class="cb-card-submit" title="Submit">
+          <button type="submit" class="cb-card-submit" title={issue ? issue.message : "Submit"} disabled={issue !== null}>
             <CheckIcon />
           </button>
         </form>
@@ -468,26 +524,35 @@ function TextInputCard({
   );
 }
 
+/**
+ * The `options` block drawn as a list of buttons (the default `display`). A single pick submits on
+ * tap; `multiple` shows checkboxes and a Confirm button that stays disabled until the picks pass
+ * the block's rules (`required`, `validations.min`/`max`). `defaultValue` pre-selects.
+ */
 function OptionsCard({
-  label,
-  options,
-  multiple,
+  block,
   answer,
   locked,
   primaryColor,
   onSubmit,
 }: {
-  label: string;
-  options: OptionsBlock["options"];
-  multiple?: boolean;
+  block: OptionsBlock;
   answer?: string | string[];
   locked: boolean;
   primaryColor: string;
   onSubmit: (value: string | string[], displayText: string) => void;
 }) {
+  const { label, options } = block;
+  const multiple = block.multiple === true;
   // Local, in-progress selection for the multi-select case (nothing to submit yet, so there's
-  // no `answer` prop to reflect). Single-select never touches this — it submits immediately.
-  const [pendingSelection, setPendingSelection] = useState<string[]>([]);
+  // no `answer` prop to reflect), starting from the block's `defaultValue`. A single pick submits
+  // immediately, so for it a default is only shown as highlighted until the user taps.
+  const [pendingSelection, setPendingSelection] = useState<string[]>(() =>
+    block.defaultValue === undefined ? [] : Array.isArray(block.defaultValue) ? block.defaultValue : [block.defaultValue],
+  );
+  // Whether the picks so far satisfy `required` and `validations.min`/`max` (the same check a
+  // server runs); Confirm stays disabled until they do.
+  const issue = multiple ? validateAnswer(block, pendingSelection) : null;
 
   // The *displayed* selection always prefers the authoritative `answer` prop once one exists,
   // falling back to the local in-progress selection only while nothing has been submitted yet.
@@ -544,11 +609,12 @@ function OptionsCard({
           );
         })}
       </div>
-      {multiple && !locked && pendingSelection.length > 0 && (
+      {multiple && !locked && (
         <button
           type="button"
           class="cb-card-submit-wide"
-          title="Confirm selection"
+          title={issue ? issue.message : "Confirm selection"}
+          disabled={issue !== null}
           style={{ background: primaryColor }}
           onClick={() =>
             onSubmit(
@@ -581,38 +647,41 @@ interface AttachmentPreview {
 }
 
 function AttachmentCard({
-  label,
-  accept,
-  multiple,
-  maxFiles,
-  maxSizeMB,
-  combine,
+  block,
   strings,
   answer,
   locked,
   primaryColor,
   attachments,
+  onReview,
   onSubmit,
 }: {
-  label: string;
-  accept: AttachmentRequestBlock["accept"];
-  multiple?: boolean;
-  maxFiles?: number;
-  maxSizeMB?: number;
-  /** When set, the picked pictures are merged into ONE image before sending. */
-  combine?: AttachmentRequestBlock["combine"];
+  /** The block as sent: `accept`, `multiple`, `required`, `combine` and `validations` (`min`/`max`
+   *  file count, `maxSizeMB` per file) are all read from it. */
+  block: AttachmentRequestBlock;
   strings?: Record<string, string>;
   answer?: string[];
   locked: boolean;
   primaryColor: string;
   attachments?: AttachmentsFeatureConfig;
+  /** Lets the host's `FormEvent` listeners change the picked files before anything is done to
+   *  them (see `ChatbotWidgetImpl.reviewFiles`). Resolves to the files to carry on with. */
+  onReview?: (files: File[]) => Promise<File[]>;
   onSubmit: (files: OptimizedAttachment[]) => void;
 }) {
+  const { label, accept, combine } = block;
+  const multiple = block.multiple === true;
+  const maxFiles = block.validations?.max !== undefined ? Number(block.validations.max) : undefined;
+  const maxSizeMB = block.validations?.maxSizeMB;
   const [previews, setPreviews] = useState<AttachmentPreview[]>([]);
   const [error, setError] = useState<string | undefined>(undefined);
-  /** True while the merge runs (decoding and encoding can take a moment on a phone). */
+  /** True from pressing Send until the files are handed over: the host's listeners run, then the
+   *  merge or the re-encode (decoding and encoding can take a moment on a phone). */
   const [combining, setCombining] = useState(false);
-  const acceptAttr = Array.isArray(accept) ? accept.join(",") : accept === "image" ? "image/*" : accept === "pdf" ? "application/pdf" : accept === "text" ? "text/*" : undefined;
+  // Send stays disabled until the files pass the same check a server runs: enough files, none too
+  // large. An optional request can also be sent empty, which skips it.
+  const issue = validateAnswer(block, previews.map((p) => p.file));
+  const acceptAttr = acceptToMimePatterns(accept)?.join(",");
   // A combine request is capped by `combine.maxFiles`, whatever `maxFiles` says.
   const effectiveMaxFiles = combine ? combine.maxFiles : multiple ? maxFiles : 1;
   const remainingSlots = effectiveMaxFiles !== undefined ? Math.max(0, effectiveMaxFiles - previews.length) : undefined;
@@ -668,18 +737,12 @@ function AttachmentCard({
         files = files.filter((f) => f.size <= maxSizeMB * 1024 * 1024);
       }
     }
-    // Re-encode images to AVIF/WebP and structurally recompress PDFs before building previews —
-    // see the design doc → "## Attachments" → "### Frontend optimization". A no-op for
-    // file types neither built-in handles, and falls back to the original file untouched on any
-    // failure (including a configured attachmentCompressor declining, throwing, or timing out).
-    // A combine request skips this: the merge re-encodes everything once, in the format the flow
-    // asked for, so optimizing each picture first would only cost time (and could pick AVIF).
-    const optimized: OptimizedAttachment[] = combine
-      ? files.map((file) => ({ file }))
-      : await Promise.all(files.map((f) => optimizeAttachment(f, attachments)));
-    const newPreviews = optimized.map(({ file, original }) => {
+    // The picked files are kept exactly as chosen. Nothing is re-encoded here any more: the host's
+    // `FormEvent` listeners get the raw files first (on Send), and the widget's own compression
+    // or `combine` merge runs on whatever they hand back (see `submit`).
+    const newPreviews = files.map((file) => {
       const isImage = file.type.startsWith("image/");
-      return { file, original, isImage, previewUrl: isImage ? URL.createObjectURL(file) : undefined };
+      return { file, isImage, previewUrl: isImage ? URL.createObjectURL(file) : undefined };
     });
     // Appended, not replaced — a mobile user picking one photo per tap (the realistic way to
     // "multi-select" on a phone, where holding ctrl/cmd to multi-select in the OS picker isn't
@@ -688,18 +751,35 @@ function AttachmentCard({
     filePickerKey.current += 1;
   };
 
-  /** Sends the selection. For a combine request, merges the pictures into one first; a failed
-   *  merge shows its reason on the card and sends nothing. */
+  /**
+   * Sends the selection, in this order: the host's `FormEvent` listeners see the raw files first
+   * (and may replace them), then the widget works on whatever they returned. A normal request
+   * re-encodes images to AVIF/WebP and structurally recompresses PDFs, see the design doc →
+   * "## Attachments" → "### Frontend optimization" (a no-op for file types neither built-in
+   * handles, and the original file is kept on any failure, including a configured
+   * attachmentCompressor declining, throwing, or timing out). A combine request merges the pictures
+   * into one instead, skipping the per-file re-encode because the merge encodes everything once, in
+   * the format the flow asked for. A failed merge shows its reason on the card and sends nothing.
+   */
   const submit = async () => {
-    if (!combine) {
-      onSubmit(previews.map((p): OptimizedAttachment => ({ file: p.file, original: p.original })));
-      return;
-    }
     setCombining(true);
     setError(undefined);
+    const reviewed = onReview ? await onReview(previews.map((p) => p.file)) : previews.map((p) => p.file);
+    // An optional request sent empty (the user skipped it): nothing to re-encode or merge.
+    if (reviewed.length === 0) {
+      setCombining(false);
+      onSubmit([]);
+      return;
+    }
+    if (!combine) {
+      const optimized = await Promise.all(reviewed.map((f) => optimizeAttachment(f, attachments)));
+      setCombining(false);
+      onSubmit(optimized);
+      return;
+    }
     const limitMB = maxSizeMB ?? attachments?.maxSizeMB;
     const result = await combineImages(
-      previews.map((p) => p.file),
+      reviewed,
       combine,
       limitMB ? limitMB * 1024 * 1024 : undefined,
     );
@@ -772,20 +852,22 @@ function AttachmentCard({
             {maxSizeMB ? ` · max ${maxSizeMB} MB each` : ""}
           </div>
           {error && <div class="cb-attachment-error">{error}</div>}
-          {previews.length > 0 && (
+          {(previews.length > 0 || block.required === false) && (
             <button
               type="button"
               class="cb-card-submit-wide"
-              title="Send file(s)"
+              title={issue ? issue.message : "Send file(s)"}
               style={{ background: primaryColor }}
-              disabled={combining}
+              disabled={combining || issue !== null}
               onClick={() => void submit()}
             >
               {combining
-                ? "Combining…"
-                : combine && previews.length > 1
-                  ? `Combine and send ${previews.length} pictures`
-                  : `Send ${previews.length} file${previews.length > 1 ? "s" : ""}`}
+                ? "Working…"
+                : previews.length === 0
+                  ? "Skip"
+                  : combine && previews.length > 1
+                    ? `Combine and send ${previews.length} pictures`
+                    : `Send ${previews.length} file${previews.length > 1 ? "s" : ""}`}
             </button>
           )}
         </div>

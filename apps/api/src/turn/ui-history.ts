@@ -51,6 +51,18 @@ export function describeUiBlockForHistory(block: UiBlock): string | undefined {
       description = `Asked the visitor to attach a file${accept ? ` (${accept})` : ""}: "${request.label ?? ""}"`;
       break;
     }
+    case "location_request": {
+      const request = block as { label?: string };
+      description = `Asked the visitor to share their location: "${request.label ?? ""}"`;
+      break;
+    }
+    case "form": {
+      const request = block as { label?: string; fields?: Array<{ key: string; label?: string }> };
+      // The field labels tell the model what the answers that follow are about.
+      const fields = (request.fields ?? []).map((f) => f.label ?? f.key).join(", ");
+      description = `Asked the visitor to fill in a form${fields ? ` (${fields})` : ""}: "${request.label ?? ""}"`;
+      break;
+    }
     case "download_artifact": {
       const file = block as { filename?: string };
       description = `Offered the visitor a file to download${file.filename ? `: ${file.filename}` : ""}`;

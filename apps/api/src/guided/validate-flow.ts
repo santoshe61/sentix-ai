@@ -1,4 +1,5 @@
-import type { GuidedFlow, GuidedOption } from "@sentix-ai/types";
+import { isUiBlock } from "@sentix-ai/protocol";
+import type { GuidedFlow, GuidedOption, MultiOption } from "@sentix-ai/types";
 
 /**
  * Thrown by `validateFlow`. `problems` holds every issue found (not just the first) so an author
@@ -24,6 +25,12 @@ export class GuidedFlowError extends Error {
  *  - duplicate option labels or values within one node, compared case-insensitively because a
  *    tapped option comes back as its label (a duplicate label would be ambiguous);
  *  - `requiresAuth` used while `flow.authRequired` is missing;
+ *  - the shared input keys, checked with the protocol's own `isUiBlock` so a flow can never hold a
+ *    block the widget or gateway would refuse: `display`, `searchable` (only with `display:
+ *    "select"`), `required`, `defaultValue` (must be an offered value), `validations` (typed keys,
+ *    a pattern that compiles) on `message`, `ask` and `attach` nodes, and the removed `maxFiles` /
+ *    `maxSizeMB` keys of `attach`, reported with where they moved;
+ *  - a `multiple` message node needs `save` and `next` (its options carry no `next` of their own);
  *  - unreachable nodes, see the caveat below.
  *
  * Reachability caveat: edges produced at runtime (function-valued `options`, `action.run`,
@@ -69,6 +76,20 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
 
     switch (node.kind) {
       case "message": {
+        if (node.display !== undefined && node.display !== "list" && node.display !== "select") {
+          problems.push(`Node "${id}": display must be "list" or "select".`);
+        }
+        if (node.searchable !== undefined && node.display !== "select") {
+          problems.push(`Node "${id}": searchable only applies with display "select".`);
+        }
+        // `multiple` makes the node one answer to the whole card: it saves the picked values and
+        // continues at its own `next`, so its options carry no destination.
+        const multiple = node.multiple === true;
+        if (multiple) {
+          if (!node.save) problems.push(`Node "${id}": a multiple message node needs a non-empty "save" key.`);
+          if (typeof node.next !== "string") problems.push(`Node "${id}": a multiple message node needs a "next" node id.`);
+          else checkNext(id, "next", node.next);
+        }
         if (typeof node.options === "function") {
           if (!declaresTargets) hasDynamicEdges = true;
           break;
@@ -76,16 +97,35 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
         if (node.options.length === 0) {
           problems.push(`Node "${id}": a message node with static options needs at least one option (it would be a dead end).`);
         }
-        checkOptions(id, node.options, problems, checkNext);
+        checkOptions(id, node.options, problems, checkNext, multiple);
+        // The display fields are the `options` block's own, so the protocol's shape guard decides
+        // whether `validations` and `defaultValue` are well formed (and a default is an offered
+        // value), the same rule an LLM tool's options block is held to.
+        checkBlock(id, "options", { kind: "options", label: id, options: node.options, multiple, defaultValue: node.defaultValue, validations: node.validations }, problems);
         break;
       }
       case "ask":
         if (!node.save) problems.push(`Node "${id}": an ask node needs a non-empty "save" key.`);
         checkNext(id, "next", node.next);
+        // `input` is a `text_input` block: the protocol's guard checks `required`, `defaultValue`
+        // and `validations`, and refuses the old flat `min`/`max`/`pattern` keys.
+        checkBlock(id, "input", { ...node.input, kind: "text_input", label: node.input?.label ?? id }, problems);
         break;
       case "attach":
         if (!declaresTargets) hasDynamicEdges = true; // onFiles may return ActionResult.next
         if (node.skip) checkNext(id, "skip.next", node.skip.next);
+        checkBlock(id, "file request", { kind: "attachment_request", label: node.prompt, accept: node.accept, multiple: node.multiple, required: node.required, validations: node.validations }, problems);
+        for (const legacy of ["maxFiles", "maxSizeMB"]) {
+          if ((node as unknown as Record<string, unknown>)[legacy] !== undefined) {
+            problems.push(`Node "${id}": "${legacy}" was removed, use validations.${legacy === "maxFiles" ? "max" : "maxSizeMB"}.`);
+          }
+        }
+        break;
+      case "locate":
+        if (!node.save) problems.push(`Node "${id}": a locate node needs a non-empty "save" key.`);
+        checkNext(id, "next", node.next);
+        // The block it shows is a `location_request`: the protocol's guard checks `required`.
+        checkBlock(id, "location request", { kind: "location_request", label: typeof node.prompt === "string" ? node.prompt : id, required: node.required }, problems);
         break;
       case "action":
         if (!declaresTargets) hasDynamicEdges = true; // run may return ActionResult.next / options
@@ -125,12 +165,16 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
   return problems;
 }
 
-/** Per-node option checks shared by static `message` nodes: duplicates and unknown targets. */
+/**
+ * Per-node option checks shared by static `message` nodes: duplicates and unknown targets.
+ * @param multiple True for a `multiple` node, whose options have no destination of their own.
+ */
 function checkOptions(
   nodeId: string,
-  options: GuidedOption[],
+  options: Array<GuidedOption | MultiOption>,
   problems: string[],
   checkNext: (from: string, what: string, next: string) => void,
+  multiple: boolean,
 ): void {
   const labels = new Set<string>();
   const values = new Set<string>();
@@ -141,7 +185,21 @@ function checkOptions(
     if (values.has(value)) problems.push(`Node "${nodeId}": duplicate option value "${option.value}".`);
     labels.add(label);
     values.add(value);
-    checkNext(nodeId, `option "${option.label}"`, option.next);
+    if (!multiple) checkNext(nodeId, `option "${option.label}"`, (option as GuidedOption).next);
+  }
+}
+
+/**
+ * Asks the protocol's own shape guard whether the block a node would send is well formed. Reusing
+ * `isUiBlock` (instead of re-checking each field here) keeps a flow node and an LLM tool's block
+ * held to one rule.
+ */
+function checkBlock(nodeId: string, what: string, block: Record<string, unknown>, problems: string[]): void {
+  // Undefined fields are dropped first: a node that simply leaves `required` out must not be
+  // read as having set it to something.
+  const clean = Object.fromEntries(Object.entries(block).filter(([, v]) => v !== undefined));
+  if (!isUiBlock(clean)) {
+    problems.push(`Node "${nodeId}": its ${what} is not valid (check required, defaultValue and validations; min/max/pattern now live inside validations).`);
   }
 }
 

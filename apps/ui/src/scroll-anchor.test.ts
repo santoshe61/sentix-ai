@@ -5,7 +5,7 @@ import type { TranscriptItem } from "./state.js";
 
 const user = (id: string): TranscriptItem => ({ id, kind: "user_text", content: "hi" });
 const bot = (id: string): TranscriptItem => ({ id, kind: "agent_text", content: "hello" });
-const status = (id: string): TranscriptItem => ({ id, kind: "status", label: "Thinking" });
+const status = (id: string): TranscriptItem => ({ id, kind: "status", label: "Typing" });
 
 test("anchor: empty transcript has no anchor", () => {
   assert.equal(findScrollAnchorIndex([]), -1);

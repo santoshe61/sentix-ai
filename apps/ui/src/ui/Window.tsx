@@ -76,6 +76,7 @@ export function Window({
         agentIdentity={state.agentIdentity}
         primaryColor={primaryColor}
         onAnswerBlock={(itemId, value, displayText, files) => widget.answerUiBlock(itemId, value, displayText, files)}
+        onReviewFiles={(itemId, files) => widget.reviewFiles(itemId, files)}
         attachments={attachments}
         onRetry={(itemId) => widget.retryFromError(itemId)}
         strings={strings}

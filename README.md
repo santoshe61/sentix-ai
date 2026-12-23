@@ -351,14 +351,85 @@ const server = createChatbotServer({
 http.createServer(server.handler).listen(3000);
 ```
 
-A tool can hand the user a structured question (`text_input` / `options` / `attachment_request`)
-or a downloadable file (`download_artifact`) by including a `ui` property on whatever it returns
+A tool can hand the user a structured question (`text_input` / `options` / `attachment_request` /
+`location_request` / `form`) or a downloadable file (`download_artifact`) by including a `ui` property on whatever it returns
 from `execute()` — e.g. `return { ui: { kind: "download_artifact", filename, mimeType, size, url } }`.
 The Execution/Security Gateway validates the block's shape and the Agent Runtime emits it as a
 `ui` protocol event right after the tool's own `tool_result`; the widget already renders every
 `ui` block kind. This is the only path a `ui` block can reach the client through — never the
 model's own freeform text — see `ToolDefinition.execute`'s doc comment (`packages/types/src/tool.ts`)
 for the full contract.
+
+**Question blocks use the same few keys in every mode** (LLM tools, guided `ask`/`message`/`attach`/
+`locate` nodes, the widget):
+
+| Key | On | Meaning |
+|---|---|---|
+| `required` | all five question blocks (`location_request` has no other key) | Default `true`; `false` lets the visitor leave it empty (the widget shows "Skip"). |
+| `defaultValue` | `text_input`, `options` | Pre-filled answer (an offered value, or an array for `multiple`). |
+| `validations` | all three question blocks | `{ pattern, min, max, step, minLength, maxLength, maxSizeMB }`, only the keys that make sense for the block. `pattern` must match the whole answer. For `options` (`multiple`) and `attachment_request`, `min`/`max` count picks or files. |
+| `multiple` | `options`, `attachment_request` | Several picks / files. A multi answer travels as `selection.value: string[]`. |
+| `display` | `options`: `"list"` or `"select"` · `link_button`: `"button"` or `"text"` | `"select"` is a dropdown with its own Submit button. |
+| `searchable` | `options` with `display: "select"` | Turns the dropdown into a type-to-filter combobox; with `multiple`, picks show as removable pills. |
+
+The widget keeps Submit disabled until the answer passes these rules, and the **server checks the
+answer again**: a guided server against the node it is waiting on, an LLM server against the last
+question card it sent in that conversation (the widget marks such a message with `message.answer`),
+never against rules the browser reports. A refused answer gets an error text, the question is shown
+again, and the model is not called. A `FormEvent` with `stage: "answered"` fires first, before
+anything is sent, and a listener may change `value` (or `files` for an upload) to e.g. compress or
+join images; a change that breaks the rules is ignored.
+
+**Asking for a location.** `{ kind: "location_request", label, required? }` asks the visitor to share
+where they are, and the answer arrives as `message.location: { latitude, longitude, name?, address? }`
+(also marked `message.answer`, and checked by the server against the block it sent: both numbers
+present and inside their ranges). On the web the card has a "Share my location" button (the browser's
+geolocation and its own permission prompt, coordinates rounded to about a metre), then "Send location",
+and, when the browser cannot give a position, a field to type an address instead. A typed address is an
+ordinary message: an LLM server reads it as words (it is not a place, so it is not an answer), a guided
+`locate` node asks again. An optional question also shows "Skip". On WhatsApp it is Meta's own
+location request message with its built-in "Send location" button. A location the visitor sends
+unprompted is passed as `message.location` too. An LLM server writes the place into the model's text
+and the stored history as one line, `Shared location: 12.9716, 77.5946 (Cafe Roma, 12 Main St)`,
+built from the checked field, never from the text a client sent. **Coordinates are personal data:**
+they are kept out of every server event and audit record, and the widget's `FormEvent` carries them in
+`location`, never in `value`. In a guided flow use a `locate` node (`prompt`, `save`, `next`,
+`required?`): the place is saved as an object in `ctx.fields[save]`.
+
+**Asking several questions at once (a form).** `{ kind: "form", label, fields, cta?, required? }` shows
+a group of questions with one Submit. Each field is an ordinary `text_input` or `options` block with a
+`key` (a letter, then letters, digits or `_`, unique in the form; at most 30 fields), so every key
+you already know (`inputType`, `validations`, `required`, `multiple`, `display`, ...) works inside it:
+
+```ts
+return {
+  ui: {
+    kind: "form",
+    label: "Book a visit",
+    fields: [
+      { key: "email", kind: "text_input", label: "Your email", inputType: "email" },
+      { key: "day", kind: "text_input", label: "Day", inputType: "date" },
+      { key: "plan", kind: "options", label: "Plan", options: [{ label: "Basic", value: "basic" }, { label: "Pro", value: "pro" }] },
+    ],
+  },
+};
+```
+
+The answers arrive as `message.form`, an object of field `key` → text (an array of texts for a
+`multiple` field). The server checks every field against its own rules with the same function that
+checks a single question, refuses a key that is not a field, and the LLM server writes the checked
+answers into the model's text and the stored history as one line
+(`Submitted form: email: me@example.com; plan: pro`). Like a location, **form answers are personal
+data**: they stay out of every server event and audit record, and the widget's `FormEvent`
+(`type: "form"`) carries them in `form`, never in `value` (a listener may replace `form`).
+On the web the form is one card; a form that has only a `flowId` (see WhatsApp below) is not shown
+there and does not lock the composer. The widget texts can be changed with `i18n.strings`
+(`formSubmit`, `formSkip`, `formSubmittedText`, `formWhatsAppOnly`). Guided flows have no form node
+(a guided flow already asks one question after another); use `ask` nodes.
+
+**Breaking change in 0.0.2:** the flat `min`/`max`/`step`/`minLength`/`maxLength`/`pattern` keys of
+`text_input` and `maxFiles`/`maxSizeMB` of `attachment_request` and guided `attach` moved into
+`validations` (`maxFiles` → `validations.max`); `selection.value` is now `string | string[]`.
 
 To let users attach files (only ever in answer to a tool posing an `attachment_request` block —
 see above; the composer itself carries no standing attach affordance), configure
@@ -489,9 +560,9 @@ per-IP rate limit behind a reverse proxy (a hop count or a function; default unc
 
 | `kind` | What it does |
 |---|---|
-| `message` | Shows `text` and a list of `options` (a static list, or a function building one per user). |
-| `ask` | Asks one question as a text input (`input.inputType`: `text`, `mobile`, `email`, ...); the answer is checked by your `validate` (return an error text to ask again, or `null`) and saved in `ctx.fields[save]`. |
-| `attach` | Asks for files (`accept`, `maxFiles`, `maxSizeMB`). With `combine`, the widget merges the pictures into one before upload. `skip` adds a "skip" choice. `onFiles` receives files whose size and real content type the server already checked. |
+| `message` | Shows `text` and a list of `options` (a static list, or a function building one per user). Can set `display: "select"`, `searchable`, `defaultValue`, `validations`. With `multiple: true` plus `save` and `next` it is a multi-pick: the answer (an array) is saved in `ctx.fields[save]`, each pick's `set` is merged, and the flow goes on to `next`. |
+| `ask` | Asks one question as a text input (`input.inputType`: `text`, `mobile`, `email`, ..., plus `required`, `defaultValue`, `validations`). The server checks `validations` first, then your `validate` (return an error text to ask again, or `null`); the answer is saved in `ctx.fields[save]`. |
+| `attach` | Asks for files (`accept`, `multiple`, `required`, `validations: { min, max, maxSizeMB }`). With `combine`, the widget merges the pictures into one before upload. `skip` adds a "skip" choice. `onFiles` receives files whose size and real content type the server already checked. |
 | `action` | Runs your code (`run(ctx)`) and shows the result: `messages`, `options`, a `link`, `set` (merged into the fields) and `next`. Runs only after an explicit tap or answer, never from free text. |
 | `end` | Final text, and a way back (`next`, default the start). |
 | `handoff` | Reserved, rejected by the validator. |
@@ -567,7 +638,8 @@ read: `selection`, `label`, `command`, `phrase`, `fuzzy` or `none`), plus `turnD
 
 **Not built:** handing a conversation to a person (`handoff`; it needs a way for the server to push
 to the widget), any fallback to an LLM, translated texts (the built-in strings are English; override
-them), and a WhatsApp channel for guided mode.
+them). A guided flow can also be served on WhatsApp: pass the same `whatsapp` config to
+`createGuidedServer` (see the WhatsApp section below).
 
 #### Standalone hosting (no existing server to mount into)
 
@@ -600,6 +672,9 @@ const server = createChatbotServer({
     accessToken: process.env.WHATSAPP_ACCESS_TOKEN!,
     phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID!,
     verifyToken: process.env.WHATSAPP_VERIFY_TOKEN!, // whatever you typed into Meta's webhook setup
+    // Optional — only for `form` blocks with `fields` (see below): the WhatsApp Business Account id,
+    // under which the server publishes the form as a WhatsApp Flow.
+    businessAccountId: process.env.WHATSAPP_BUSINESS_ACCOUNT_ID,
     // Optional — maps an inbound sender's phone number to your own conversationId/auth token.
     // Defaults to using the phone number directly as both.
     mapIdentity: async (phone) => ({ conversationId: `wa:${phone}`, token: await lookupCustomerByPhone(phone) }),
@@ -607,14 +682,83 @@ const server = createChatbotServer({
 });
 ```
 
+The same `whatsapp` object works on `createGuidedServer`, so a guided flow answers on WhatsApp too
+(no `storageAdaptor` needed: a guided conversation's place lives in the `Store`).
+
 Point Meta's App Dashboard webhook subscription at `https://your-host/webhooks/whatsapp` with
 the same `verifyToken`. Inbound text, media (a caption is kept as the message text) and taps on reply buttons or list
 rows all work — a tap arrives as the option's title with its `value` as `message.selection`, so a
 guided flow matches it exactly. Media downloads through the
-same `processAttachment` path described above, no separate wiring needed. Every `ui` block kind
-gets downgraded to WhatsApp's own message types (reply buttons for ≤3 short options, a list for
-more, a document/image link for `download_artifact`, plain text otherwise) — see
-`apps/api/src/channel/whatsapp-channel.ts`. **Without a `storageAdaptor` configured, WhatsApp
+same `processAttachment` path described above, no separate wiring needed.
+
+**How each question block is shown on WhatsApp** (see `apps/api/src/channel/whatsapp-channel.ts`
+and `whatsapp-reply.ts`):
+
+| Block | On WhatsApp |
+|---|---|
+| `options` | Reply buttons for up to 3 labels of 20 characters or fewer; a list for up to 10 labels of 24 characters or fewer, with each `description` as the row's second line; otherwise numbered text ("Reply with a number"). Nothing is cut off. |
+| `options` with `multiple` | Numbered text ("Reply with the numbers, for example 1, 3"); the reply becomes `selection.value` as an array, so `validations.min`/`max` apply as on the web. |
+| `text_input` | The label, a hint for the expected format (from `inputType` and `validations`) and how to skip or cancel. |
+| `attachment_request` | The label, the accepted kind of file, the size limit, and how to skip or cancel. |
+| `location_request` | Meta's location request message (the label, and a built-in "Send location" button). The visitor's location message is the answer; a typed address is an ordinary message. |
+| `form` | A WhatsApp Flow (Meta's native in-app form): a message with the label and one button that opens it; the submitted form is the answer. See **Forms as WhatsApp Flows** below. |
+| `link_button` | A URL button for an `https` link; plain "label: url" text otherwise. |
+| `download_artifact` | A document or image message. |
+
+**Answering.** A tap on a button or row is always an answer. After a question, the visitor's next
+typed reply (or file) is the answer, in the same way as the card on the web: the server checks it
+against the question's `required` and `validations` and, if it fails, sends the reason and the
+question again. Once an answer is accepted, the next message is an ordinary one. Visitors can reply
+`skip` to an optional question and `cancel` to leave any question (in a guided flow, `cancel` goes
+back to the menu). A numbered reply ("3", "1, 3") or a typed option label becomes that option.
+
+**Forms as WhatsApp Flows.** A `form` goes out as an interactive Flow message and the visitor fills it
+in inside WhatsApp. There are two ways to provide the Flow, with the same `form` block:
+
+- **`fields`** (the server builds it): needs `whatsapp.businessAccountId`, and an access token that may
+  manage Flows (Meta also requires a verified business with good message quality to publish and send a
+  Flow). The server turns the fields into a one-screen Flow (text boxes with the right keyboard,
+  a date picker, a large text box for `multiline`, radio buttons, a dropdown, checkboxes), publishes it
+  in your account through Meta's Flows API, and remembers its id by a hash of the Flow, so the same form
+  is published once. A published Flow cannot be edited, so changing a form publishes a new Flow (old
+  ones stay in your Meta account until you deprecate them there). Meta checks the Flow when it is
+  uploaded; if it refuses, the problem is reported in an `audit` event and the visitor still gets the
+  questions as plain text. Rules Meta can show (`required`, lengths, a `pattern` on a text box, how many
+  choices) are passed on; **every rule is checked again by the server** when the answers come back.
+  Limits: `text_input` and `options` only; at most 20 options for a `multiple` field and 200 for a
+  single one; at most 50 components on the screen (a label longer than the component allows takes a
+  second one); choice `defaultValue`s are not applied; no file fields.
+- **`flowId`** (you built it in Meta's Flow builder): the server only sends it and reads the answers,
+  and needs no `businessAccountId`. Use the same names as the form's `fields[].key` in your Flow if you
+  also give `fields`, and the answers are then checked against them; with no `fields` the answers are
+  passed on as they came, only checked for shape.
+
+The visitor's submitted Flow arrives as `message.form` (Meta's `flow_token` is dropped). Typed words
+while a form is waiting are an ordinary message; `skip` (when `required: false`) and `cancel` work as
+for other questions. Meta's rules still apply: a Flow message can only be sent inside the 24-hour
+window, which is always the case here because the server only replies to a visitor's message. Not
+tested against a live Meta account yet.
+
+**Files.** Photos, documents, voice notes (`accept: "audio"`) and videos (`accept: "video"`) are taken
+only when an `attachment_request` is waiting and the file matches its `accept`. A file nobody asked
+for, and any sticker, gets a polite refusal and is not processed. WhatsApp sends each file as its own
+message, so `validations.min` above 1 cannot be enforced on this channel (per-file `accept` and
+`maxSizeMB` are).
+
+**Typing indicator.** As soon as a reply is certain, the visitor sees WhatsApp's "typing…" bubble (it
+is Meta's mark-as-read call with a `typing_indicator`, so their message also gets the blue ticks). It
+is shown again once after 20 seconds for a slow turn, and clears when the first reply is sent. A
+failure of that call never blocks the reply. The same happens in guided mode. A message that is only
+refused (an unrequested file) gets no bubble.
+
+**Reply context.** When the visitor swipe-replies to one of our messages, the model is shown it as an
+`In reply to: "..."` line in front of their text (`message.replyTo`), so "yes, that one" has something
+to point at. Meta sends only the id of the quoted message, so the server keeps the words of every
+message it sends, by id, for seven days in the `Store` (500 characters each). A quote it does not know
+is ignored. A typed reply that quotes an older message than the waiting question is a normal message,
+not the answer. Guided mode ignores `replyTo`.
+
+**Without a `storageAdaptor` configured, WhatsApp
 conversations have no memory across turns** — there's no client to resend a signed transcript
 the way the Web widget does, so every inbound message becomes a fresh, historyless turn; startup
 validation warns about this. Session-window/approved-template timing (Meta only allows freeform

@@ -147,8 +147,7 @@ export function createShopFlow(): { flow: GuidedFlow<ShopUser>; orders: Map<stri
         kind: "attach",
         prompt: "Please add photos of the damage. We will join them into one picture.",
         accept: "image",
-        maxFiles: 4,
-        maxSizeMB: 10,
+        validations: { max: 4, maxSizeMB: 10 },
         combine: { maxFiles: 4, format: "webp", direction: "vertical", gap: 8, numbered: true },
         skip: { label: "Skip photos", next: "return-reason" },
         targets: ["return-reason"],
@@ -160,7 +159,7 @@ export function createShopFlow(): { flow: GuidedFlow<ShopUser>; orders: Map<stri
       "return-reason": {
         kind: "ask",
         prompt: "In a few words, what is wrong with the item?",
-        input: { inputType: "multiline", placeholder: "For example: the handle is cracked", maxLength: 300 },
+        input: { inputType: "multiline", placeholder: "For example: the handle is cracked", validations: { maxLength: 300 } },
         save: "reason",
         validate: (value) => (value.trim().length < 5 ? "Please write a little more, at least a few words." : null),
         next: "return-confirm",
@@ -186,9 +185,10 @@ export function createShopFlow(): { flow: GuidedFlow<ShopUser>; orders: Map<stri
       "ask-mobile": {
         kind: "ask",
         prompt: "What mobile number can we call?",
-        input: { inputType: "mobile", placeholder: "98765 43210" },
+        // The "mobile" input type carries its own rule (10 digits starting 6-9). The server checks
+        // it on every answer, so no `validate` function is needed for a plain shape check.
+        input: { inputType: "mobile", placeholder: "9876543210" },
         save: "mobile",
-        validate: (value) => (/^[6-9]\d{9}$/.test(value.replace(/\s+/g, "")) ? null : "That does not look like a 10-digit mobile number."),
         next: "callback-done",
       },
       "callback-done": {
