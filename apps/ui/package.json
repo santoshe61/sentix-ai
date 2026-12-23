@@ -1,6 +1,6 @@
 {
   "name": "@sentix-ai/ui",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Embeddable chat widget — a Preact, self-contained IIFE bundle (dist/chatbot.js, CSS injected automatically). Not published on its own: scripts/package-widget.mjs folds the built bundle into sentix-ai for CDN loading.",
   "type": "module",
   "private": true,
@@ -13,8 +13,8 @@
     "test": "node --test \"dist/**/*.test.js\""
   },
   "dependencies": {
-    "@sentix-ai/protocol": "0.0.1",
-    "@sentix-ai/types": "0.0.1",
+    "@sentix-ai/protocol": "0.0.2",
+    "@sentix-ai/types": "0.0.2",
     "preact": "^10.24.0"
   },
   "devDependencies": {
