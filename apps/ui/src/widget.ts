@@ -9,6 +9,7 @@ import type {
 } from "@sentix-ai/types";
 import type {
   AttachmentMetadata,
+  AttachmentRequestBlock,
   ChatEvent,
   ChatStreamMessage,
   ChatTurnRequest,
@@ -19,7 +20,7 @@ import type {
   TranscriptEntry,
   UiBlock,
 } from "@sentix-ai/protocol";
-import { GUIDED_START_VALUE } from "@sentix-ai/protocol";
+import { GUIDED_START_VALUE, effectiveTextValidations, validateAnswer } from "@sentix-ai/protocol";
 import { DEFAULT_CONFIG, mergeConfig } from "./config.js";
 import { generateId } from "./id.js";
 import { pickGreeting } from "./greeting.js";
@@ -33,6 +34,9 @@ import { FetchTransport } from "./transport/fetch-transport.js";
 import { fetchHandshake, FALLBACK_HANDSHAKE_INFO } from "./transport/handshake-client.js";
 import type { OptimizedAttachment } from "./attachment-optimize.js";
 import { App } from "./ui/App.js";
+
+/** The `"answered"` stage of `FormEvent`, the one whose payload a host listener may change. */
+type AnsweredFormEvent = Extract<WidgetEventMap["FormEvent"], { stage: "answered" }>;
 
 /** Default cap on total in-memory bytes across every retained original attachment at once —
  *  `AttachmentsFeatureConfig.retainOriginalsMaxBytes`'s own default, mirrored here since
@@ -139,12 +143,18 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
    *  so reopening the window never sends it twice for the same conversation. */
   private startSentFor: string | null = null;
 
+  /** Ids of the `ui_block`s whose answer is being processed right now (listeners are awaited
+   *  before anything is sent), so a second tap on Submit cannot answer the same question twice. */
+  private readonly answering = new Set<string>();
+
   /** What the last user-authored turn sent, kept so a retryable error can offer "try again".
    *  Files are not kept: a retry resends text and selection only. */
   private lastUserTurn: {
     content: string;
     source: MessageSource;
-    selectionValue?: string;
+    selectionValue?: string | string[];
+    /** True when the turn answered a question card, so a retry is still marked as an answer. */
+    isAnswer?: boolean;
     /** True for the start turn, which has no visible user bubble to re-show on a retry. */
     silent: boolean;
   } | null = null;
@@ -507,57 +517,124 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
   }
 
   /** Called by `MessageList`'s block renderers when the user answers a `text_input` or
-   *  `options` UI block. Always locks the block — once submitted, a form/options answer is
-   *  final and non-resubmittable, unconditionally; that's not what `features.
-   *  lockInputOnceUserResponded` governs (see that field's doc comment on `widget-config.ts` —
-   *  it's specifically about the free-text composer, i.e. whether the user can send a second
-   *  plain message before the agent replies to the first). Emits `FormEvent`'s `"answered"`
-   *  stage and folds the answer into the next turn the same way a typed message would.
+   *  `options` UI block (and, after `reviewFiles`, an `attachment_request`). Always locks the
+   *  block — once submitted, a form/options answer is final and non-resubmittable,
+   *  unconditionally; that's not what `features.lockInputOnceUserResponded` governs (see that
+   *  field's doc comment on `widget-config.ts` — it's specifically about the free-text composer,
+   *  i.e. whether the user can send a second plain message before the agent replies to the first).
+   *
+   *  The FIRST thing it does is emit `FormEvent`'s `"answered"` stage with the raw answer and wait
+   *  for the host's listeners, which may change `value`. Only then does it lock the card and send,
+   *  using the (possibly changed) value. A change that no longer passes the block's own rules is
+   *  dropped, so a listener can never push an invalid answer past the checks the user's own
+   *  answer went through (the server checks again anyway).
    * @param itemId - The `TranscriptItem.id` of the `ui_block` being answered.
    * @param value - The submitted value, already correctly typed by the caller (a real `number`
    *   for `"number"`/`"range"` text inputs — see `ui/MessageItem.tsx`'s `TextInputCard` — a
    *   string/string[] for everything else).
    * @param displayText - Human-readable rendering of `value`, used as the turn's message content
-   *   (e.g. the option's label, not its machine `value`).
+   *   (e.g. the option's label, not its machine `value`). Recomputed when a listener changed
+   *   `value`.
    * @param files - Present only when answering an `attachment_request` block — the real files
-   *   the user picked, already client-optimized (see `runTurn`'s `options.files`). Every other
-   *   block kind answers with `undefined`.
+   *   the user picked, already reviewed by `reviewFiles` and client-optimized (see `runTurn`'s
+   *   `options.files`). Every other block kind answers with `undefined`.
    */
-  answerUiBlock(itemId: string, value: unknown, displayText: string, files?: OptimizedAttachment[]): void {
-    const state = this.store.getState();
-    const item = state.transcript.find((i) => i.id === itemId);
+  async answerUiBlock(itemId: string, value: unknown, displayText: string, files?: OptimizedAttachment[]): Promise<void> {
+    const item = this.store.getState().transcript.find((i) => i.id === itemId);
     if (!item || item.kind !== "ui_block" || item.locked) return;
+    // A listener may take a while (it can be async), and the card is still open meanwhile: a
+    // second tap on Submit must not start a second answer for the same question.
+    if (this.answering.has(itemId)) return;
+    this.answering.add(itemId);
 
-    this.store.setState((s) => ({
-      transcript: s.transcript.map((i) =>
-        i.id === itemId && i.kind === "ui_block" ? { ...i, answer: value, locked: true } : i,
-      ),
-    }));
+    try {
+      const formType = formEventTypeFor(item.block);
+      // An upload was already reported by `reviewFiles`, before its files were processed.
+      if (formType && item.block.kind !== "attachment_request") {
+        const payload: AnsweredFormEvent = {
+          stage: "answered",
+          type: formType,
+          query: blockQuery(item.block),
+          value: value as string | number | string[],
+        };
+        await this.eventBus.emitAwaited("FormEvent", payload);
+        if (!sameAnswer(payload.value, value)) {
+          // The listener changed the answer. Keep the change only if it still passes the block's
+          // rules; otherwise the user's own answer stands.
+          const issue = validateAnswer(item.block, payload.value);
+          if (issue === null) {
+            value = payload.value;
+            displayText = displayTextFor(item.block, payload.value);
+          } else {
+            console.warn(`[chatbot] a "FormEvent" listener changed the answer to one that fails the question's rules (${issue.message}); the user's own answer is used.`);
+          }
+        }
+      }
 
-    const formType = formEventTypeFor(item.block);
-    if (formType) {
-      this.eventBus.emit("FormEvent", {
-        stage: "answered",
-        type: formType,
-        query: blockQuery(item.block),
-        value: value as string | number | string[],
-      });
+      // The card may have been locked, or the transcript reset, while listeners ran.
+      const current = this.store.getState().transcript.find((i) => i.id === itemId);
+      if (!current || current.kind !== "ui_block" || current.locked) return;
+
+      this.store.setState((s) => ({
+        transcript: s.transcript.map((i) =>
+          i.id === itemId && i.kind === "ui_block" ? { ...i, answer: value, locked: true } : i,
+        ),
+      }));
+
+      // Not a TextEvent-worthy message — FormEvent's "answered" stage above already reported this
+      // exact answer, correctly typed (a number for "number"/"range", not the string `displayText`
+      // is about to become). Emitting TextEvent too would report the same answer twice, with two
+      // different value types for the same thing, which reads as a bug, not a feature. See
+      // runTurn's `emitTextEvent` parameter.
+      // A tapped option also sends its machine value, so a guided server can act on exactly what
+      // was chosen instead of re-matching the label text: one string for a single pick, an array of
+      // strings for a `multiple` block (the array is how the server tells the two apart). The
+      // labels still go as the message content, so a server that ignores `selection` behaves as
+      // before.
+      const selectionValue =
+        item.block.kind === "options" && (typeof value === "string" || (Array.isArray(value) && value.every((v) => typeof v === "string")))
+          ? (value as string | string[])
+          : undefined;
+      this.runTurn(displayText, "user", { emitTextEvent: false, files, selectionValue, isAnswer: true });
+    } finally {
+      this.answering.delete(itemId);
     }
+  }
 
-    // Not a TextEvent-worthy message — FormEvent's "answered" stage above already reported this
-    // exact answer, correctly typed (a number for "number"/"range", not the string `displayText`
-    // is about to become). Emitting TextEvent too would report the same answer twice, with two
-    // different value types for the same thing, which reads as a bug, not a feature. See
-    // runTurn's `emitTextEvent` parameter.
-    // A tapped single-choice option also sends its machine value, so a guided server can act on
-    // exactly what was tapped instead of re-matching the label text. The label still goes as the
-    // message content, so a server that ignores `selection` behaves as before. A multi-select
-    // answer (an array) has no single value to send and stays label-only.
-    const selectionValue =
-      item.block.kind === "options" && !(item.block as OptionsBlock).multiple && typeof value === "string"
-        ? value
-        : undefined;
-    this.runTurn(displayText, "user", { emitTextEvent: false, files, selectionValue });
+  /**
+   * Called by an `attachment_request` card when the user presses Send, BEFORE anything is done to
+   * the picked files (no compression, no `combine` merge). Emits `FormEvent`'s `"answered"` stage
+   * with the raw files and waits for the host's listeners, which may replace `files` (to
+   * compress or join pictures their own way). The card then applies the widget's own processing to
+   * whatever this returns.
+   *
+   * A replacement that fails the block's rules (too many files, a file over `maxSizeMB`) is
+   * dropped and the user's own files are used, the same stance `answerUiBlock` takes.
+   * @param itemId - The `TranscriptItem.id` of the `attachment_request` block.
+   * @param files - The files exactly as the user picked them.
+   * @returns The files to carry on with: the listeners' replacement, or `files` itself.
+   */
+  async reviewFiles(itemId: string, files: File[]): Promise<File[]> {
+    const item = this.store.getState().transcript.find((i) => i.id === itemId);
+    if (!item || item.kind !== "ui_block" || item.locked || item.block.kind !== "attachment_request") return files;
+
+    const payload: AnsweredFormEvent = {
+      stage: "answered",
+      type: "file",
+      query: (item.block as AttachmentRequestBlock).label,
+      value: files.map((f) => f.name),
+      files,
+    };
+    await this.eventBus.emitAwaited("FormEvent", payload);
+
+    const replaced = payload.files;
+    if (replaced === files || !Array.isArray(replaced) || !replaced.every((f) => f instanceof Blob)) return files;
+    const issue = validateAnswer(item.block, replaced);
+    if (issue !== null) {
+      console.warn(`[chatbot] a "FormEvent" listener replaced the files with ones that fail the request's rules (${issue.message}); the user's own files are used.`);
+      return files;
+    }
+    return replaced;
   }
 
   /**
@@ -574,6 +651,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     this.runTurn(turn.content, turn.source, {
       emitTextEvent: false,
       selectionValue: turn.selectionValue,
+      isAnswer: turn.isAnswer,
       silent: turn.silent,
       isRetry: true,
     });
@@ -615,7 +693,10 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
       emitTextEvent?: boolean;
       files?: OptimizedAttachment[];
       retriedOriginalAttachmentId?: string;
-      selectionValue?: string;
+      selectionValue?: string | string[];
+      /** Marks the message as the answer to a question card (`message.answer`), so an LLM server
+       *  checks it against that card's rules before calling the model. */
+      isAnswer?: boolean;
       silent?: boolean;
       isRetry?: boolean;
     },
@@ -650,7 +731,9 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     if (foldOutbox) this.deferredOutbox = [];
 
     const turnId = generateId();
-    if (!silent && !isRetry) {
+    // No bubble for an empty message: that is the answer to an optional question the user chose
+    // to skip, and an empty speech bubble would just look like a bug.
+    if (!silent && !isRetry && fullContent !== "") {
       this.pushTranscriptItem({ id: generateId(), kind: "user_text", content: fullContent });
     }
     if (options?.emitTextEvent !== false && !silent && !isRetry) {
@@ -711,6 +794,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
         content: fullContent,
         source,
         ...(options?.selectionValue !== undefined ? { selection: { value: options.selectionValue } } : {}),
+        ...(options?.isAnswer === true ? { answer: true } : {}),
       },
       token: this.authToken,
       locale: this.config.i18n?.locale,
@@ -731,7 +815,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     // kept), so it clears the slot and its error bubble offers no retry.
     this.lastUserTurn = attachmentEntries.length
       ? null
-      : { content: fullContent, source, selectionValue: options?.selectionValue, silent };
+      : { content: fullContent, source, selectionValue: options?.selectionValue, isAnswer: options?.isAnswer, silent };
 
     this.transport
       .sendTurn(request, (streamMessage) => this.handleStreamMessage(streamMessage), controller.signal, attachmentFiles)
@@ -979,6 +1063,7 @@ export function formEventTypeFor(block: UiBlock): FormAnswerType | undefined {
   if (block.kind === "options") {
     return (block as OptionsBlock).multiple ? "multi-select" : "select";
   }
+  if (block.kind === "attachment_request") return "file";
   if (block.kind !== "text_input") return undefined;
 
   const inputType = (block as TextInputBlock).inputType;
@@ -1008,25 +1093,49 @@ export function formEventTypeFor(block: UiBlock): FormAnswerType | undefined {
  *  `answerUiBlock` doesn't need its own `as <Concrete>` cast (see the matching cast pattern and
  *  its rationale in `ui/MessageItem.tsx`). */
 export function blockQuery(block: UiBlock): string {
-  return (block as TextInputBlock | OptionsBlock).label;
+  return (block as TextInputBlock | OptionsBlock | AttachmentRequestBlock).label;
 }
 
 /** Everything a host page's custom validator would need to check a value against, ahead of the
  *  user submitting one — see `FormEvent`'s `"asked"` stage doc comment on `widget-events.ts`.
  *  Only ever called for block kinds `formEventTypeFor` already returned a type for
- *  (`text_input`/`options`), so no `attachment_request`/`download_artifact` case is needed here. */
+ *  (`text_input`/`options`/`attachment_request`). The result is the block's own `validations`
+ *  (with a text input type's built-in defaults filled in), plus `required` and, for a choice, the
+ *  offered options — the same keys the block itself used, nothing renamed. */
 export function buildConstraintsFor(block: UiBlock): FormFieldConstraints | undefined {
   if (block.kind === "options") {
     const b = block as OptionsBlock;
-    return { options: b.options };
+    return { ...b.validations, ...(b.required !== undefined ? { required: b.required } : {}), options: b.options };
   }
   if (block.kind === "text_input") {
     const b = block as TextInputBlock;
-    const { min, max, step, maxLength, minLength, pattern } = b;
-    if (min === undefined && max === undefined && step === undefined && maxLength === undefined && minLength === undefined && pattern === undefined) {
-      return undefined;
-    }
-    return { min, max, step, maxLength, minLength, pattern };
+    const rules = effectiveTextValidations(b.inputType, b.validations);
+    if (Object.keys(rules).length === 0 && b.required === undefined) return undefined;
+    return { ...rules, ...(b.required !== undefined ? { required: b.required } : {}) };
+  }
+  if (block.kind === "attachment_request") {
+    const b = block as AttachmentRequestBlock;
+    if (b.validations === undefined && b.required === undefined) return undefined;
+    return { ...b.validations, ...(b.required !== undefined ? { required: b.required } : {}) };
   }
   return undefined;
+}
+
+/** Whether two answers are the same: equal primitives, or arrays with the same items in order. */
+function sameAnswer(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((item, i) => item === b[i]);
+  return a === b;
+}
+
+/**
+ * The text a changed answer is sent as: an option answer becomes its labels (a value with no
+ * matching option is kept as it is), anything else its plain string form.
+ */
+function displayTextFor(block: UiBlock, value: unknown): string {
+  if (block.kind === "options") {
+    const options = (block as OptionsBlock).options;
+    const values = Array.isArray(value) ? value : [value];
+    return values.map((v) => options.find((o) => o.value === v)?.label ?? String(v)).join(", ");
+  }
+  return Array.isArray(value) ? value.join(", ") : String(value);
 }

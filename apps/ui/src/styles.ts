@@ -166,6 +166,23 @@ export const WIDGET_STYLES = `
 .cb-card-form { display: flex; align-items: center; gap: 8px; background: var(--cb-surface-muted); border-radius: 8px; padding: 6px 6px 6px 10px; }
 .cb-card-form-multiline { align-items: flex-end; }
 .cb-card-input { flex: 1; font-size: 13px; color: var(--cb-text); }
+.cb-card-select { flex: 1; min-width: 0; font-size: 13px; color: var(--cb-text); background: transparent; border: 0; outline: none; text-overflow: ellipsis; cursor: pointer; }
+.cb-card-select:disabled { cursor: default; opacity: .8; }
+
+/* Dropdown with search and/or several picks (display: "select" + searchable / multiple) */
+.cb-combo { position: relative; }
+.cb-combo-box { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: var(--cb-surface-muted); border-radius: 8px; padding: 6px 8px; }
+.cb-combo-input { flex: 1; min-width: 70px; font-size: 13px; color: var(--cb-text); background: transparent; border: 0; outline: none; }
+.cb-pill { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 8px; border-radius: 999px; background: var(--cb-surface); border: 1px solid var(--cb-border); font-size: 12px; color: var(--cb-text); }
+.cb-pill-remove { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; color: var(--cb-text-muted); }
+.cb-pill-remove:hover { background: var(--cb-surface-muted); color: var(--cb-text); }
+.cb-combo-list { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); max-height: 180px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; background: var(--cb-surface); border: 1px solid var(--cb-border); border-radius: 8px; box-shadow: 0 6px 18px rgba(0, 0, 0, .12); }
+.cb-combo-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px; border-radius: 6px; font-size: 12.5px; color: var(--cb-text); cursor: pointer; }
+.cb-combo-option-active, .cb-combo-option:hover { background: var(--cb-surface-muted); }
+.cb-combo-option-selected { font-weight: 600; }
+.cb-combo-empty { padding: 8px; font-size: 12px; color: var(--cb-text-muted); }
+.cb-link-text { display: inline-block; max-width: 76%; font-size: 12.5px; font-weight: 600; text-decoration: underline; }
+.cb-card-submit:disabled { opacity: .4; cursor: default; }
 .cb-card-textarea { resize: vertical; min-height: 54px; padding: 4px 0; }
 .cb-card-range { flex: 1; display: flex; align-items: center; gap: 10px; }
 .cb-card-range-input { flex: 1; accent-color: var(--cb-text); }

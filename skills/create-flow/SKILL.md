@@ -30,7 +30,14 @@ caller wants free-form answers or tool calling, that is `createChatbotServer`, n
 5. **Files.** Which types (`accept`), how many, the size limit? Should several photos be merged
    into one picture (`combine`)? Can the visitor skip?
 6. **Questions.** For each `ask`: the field key (`save`), the input type (`text`, `mobile`,
-   `email`, ...), and what makes an answer invalid (the `validate` message).
+   `email`, ...), whether it is optional (`required: false`), and what makes an answer invalid:
+   prefer the declarative `validations` (`pattern` matching the whole answer, `min`, `max`,
+   `minLength`, `maxLength`, ...), which the widget and the server both enforce; use the `validate`
+   message only for rules code must decide. Built-in types (`email`, `mobile`, `tel`) already carry
+   their own pattern.
+   For a pick from a long list, use a `message` node with `display: "select"` (and `searchable`);
+   for several picks, `multiple: true` with `save` and `next`. Upload limits go in
+   `validations: { min, max, maxSizeMB }` (there is no `maxFiles` any more).
 7. **Where the file should go.** Default suggestion: `flows/<name>.ts` in the calling project.
 
 ## What to generate

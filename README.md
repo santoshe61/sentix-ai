@@ -360,6 +360,30 @@ The Execution/Security Gateway validates the block's shape and the Agent Runtime
 model's own freeform text — see `ToolDefinition.execute`'s doc comment (`packages/types/src/tool.ts`)
 for the full contract.
 
+**Question blocks use the same few keys in every mode** (LLM tools, guided `ask`/`message`/`attach`
+nodes, the widget):
+
+| Key | On | Meaning |
+|---|---|---|
+| `required` | all three question blocks | Default `true`; `false` lets the visitor leave it empty (the widget shows "Skip"). |
+| `defaultValue` | `text_input`, `options` | Pre-filled answer (an offered value, or an array for `multiple`). |
+| `validations` | all three question blocks | `{ pattern, min, max, step, minLength, maxLength, maxSizeMB }`, only the keys that make sense for the block. `pattern` must match the whole answer. For `options` (`multiple`) and `attachment_request`, `min`/`max` count picks or files. |
+| `multiple` | `options`, `attachment_request` | Several picks / files. A multi answer travels as `selection.value: string[]`. |
+| `display` | `options`: `"list"` or `"select"` · `link_button`: `"button"` or `"text"` | `"select"` is a dropdown with its own Submit button. |
+| `searchable` | `options` with `display: "select"` | Turns the dropdown into a type-to-filter combobox; with `multiple`, picks show as removable pills. |
+
+The widget keeps Submit disabled until the answer passes these rules, and the **server checks the
+answer again**: a guided server against the node it is waiting on, an LLM server against the last
+question card it sent in that conversation (the widget marks such a message with `message.answer`),
+never against rules the browser reports. A refused answer gets an error text, the question is shown
+again, and the model is not called. A `FormEvent` with `stage: "answered"` fires first, before
+anything is sent, and a listener may change `value` (or `files` for an upload) to e.g. compress or
+join images; a change that breaks the rules is ignored.
+
+**Breaking change in 0.0.2:** the flat `min`/`max`/`step`/`minLength`/`maxLength`/`pattern` keys of
+`text_input` and `maxFiles`/`maxSizeMB` of `attachment_request` and guided `attach` moved into
+`validations` (`maxFiles` → `validations.max`); `selection.value` is now `string | string[]`.
+
 To let users attach files (only ever in answer to a tool posing an `attachment_request` block —
 see above; the composer itself carries no standing attach affordance), configure
 `processAttachment`: the framework auto-registers a `processAttachment` tool the model can call,
@@ -489,9 +513,9 @@ per-IP rate limit behind a reverse proxy (a hop count or a function; default unc
 
 | `kind` | What it does |
 |---|---|
-| `message` | Shows `text` and a list of `options` (a static list, or a function building one per user). |
-| `ask` | Asks one question as a text input (`input.inputType`: `text`, `mobile`, `email`, ...); the answer is checked by your `validate` (return an error text to ask again, or `null`) and saved in `ctx.fields[save]`. |
-| `attach` | Asks for files (`accept`, `maxFiles`, `maxSizeMB`). With `combine`, the widget merges the pictures into one before upload. `skip` adds a "skip" choice. `onFiles` receives files whose size and real content type the server already checked. |
+| `message` | Shows `text` and a list of `options` (a static list, or a function building one per user). Can set `display: "select"`, `searchable`, `defaultValue`, `validations`. With `multiple: true` plus `save` and `next` it is a multi-pick: the answer (an array) is saved in `ctx.fields[save]`, each pick's `set` is merged, and the flow goes on to `next`. |
+| `ask` | Asks one question as a text input (`input.inputType`: `text`, `mobile`, `email`, ..., plus `required`, `defaultValue`, `validations`). The server checks `validations` first, then your `validate` (return an error text to ask again, or `null`); the answer is saved in `ctx.fields[save]`. |
+| `attach` | Asks for files (`accept`, `multiple`, `required`, `validations: { min, max, maxSizeMB }`). With `combine`, the widget merges the pictures into one before upload. `skip` adds a "skip" choice. `onFiles` receives files whose size and real content type the server already checked. |
 | `action` | Runs your code (`run(ctx)`) and shows the result: `messages`, `options`, a `link`, `set` (merged into the fields) and `next`. Runs only after an explicit tap or answer, never from free text. |
 | `end` | Final text, and a way back (`next`, default the start). |
 | `handoff` | Reserved, rejected by the validator. |

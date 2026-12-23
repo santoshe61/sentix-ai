@@ -29,8 +29,8 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
  * that reference; the turns after that deliberately walk through every input shape the current
  * protocol can express — single-select, multi-select, every `TextInputBlock.inputType`
  * (text/multiline/number/date/month/time/range/email/tel/mobile/url), each with a representative
- * restriction (`pattern`/`min`/`max`/`step`/`maxLength`/`minLength`), image/PDF/any-file
- * attachment requests (each with `maxFiles`/`maxSizeMB`), and a download artifact — so all of
+ * rule (`validations: { pattern, min, max, step, maxLength, minLength }`), image/PDF/any-file
+ * attachment requests (each with `validations: { max, maxSizeMB }`), and a download artifact — so all of
  * them get exercised in one sitting instead of only ever being reachable by hand-crafting a
  * specific conversation. Replaced by a real SSE/WebSocket-backed `Transport` in Phase 4/5 —
  * nothing outside this file needs to change when that happens (see `transport/types.ts`).
@@ -82,12 +82,9 @@ export class MockTransport implements Transport {
             kind: "text_input",
             label: "Delivery pincode",
             placeholder: "e.g. 400001",
-            // Restriction-hint example: exactly 6 digits, enforced client-side via the native
-            // maxlength/minlength/pattern attributes + reportValidity() — see
-            // TextInputBlock's doc comment on why this is a hint, not a server-side guarantee.
-            maxLength: 6,
-            minLength: 6,
-            pattern: "^[0-9]{6}$",
+            // Example rules: exactly 6 digits. The widget keeps Submit disabled until the answer
+            // passes, and a server re-checks it (the pattern must match the whole answer).
+            validations: { maxLength: 6, minLength: 6, pattern: "[0-9]{6}" },
           },
         });
         break;
@@ -141,7 +138,7 @@ export class MockTransport implements Transport {
         emit({ type: "text", content: "How many units are affected?" });
         emit({
           type: "ui",
-          block: { kind: "text_input", label: "Unit count", placeholder: "e.g. 2", inputType: "number", min: 1, max: 50, step: 1 },
+          block: { kind: "text_input", label: "Unit count", placeholder: "e.g. 2", inputType: "number", validations: { min: 1, max: 50, step: 1 } },
         });
         break;
       }
@@ -182,7 +179,7 @@ export class MockTransport implements Transport {
         emit({ type: "text", content: "Could you attach a photo of the issue?" });
         emit({
           type: "ui",
-          block: { kind: "attachment_request", label: "Photo of the issue", accept: "image", multiple: true, maxFiles: 3, maxSizeMB: 5 },
+          block: { kind: "attachment_request", label: "Photo of the issue", accept: "image", multiple: true, validations: { max: 3, maxSizeMB: 5 } },
         });
         break;
       }
@@ -194,7 +191,7 @@ export class MockTransport implements Transport {
         emit({ type: "text", content: "And your original invoice, if you still have it?" });
         emit({
           type: "ui",
-          block: { kind: "attachment_request", label: "Invoice (PDF)", accept: "pdf", maxFiles: 1, maxSizeMB: 10 },
+          block: { kind: "attachment_request", label: "Invoice (PDF)", accept: "pdf", validations: { max: 1, maxSizeMB: 10 } },
         });
         break;
       }
@@ -211,8 +208,7 @@ export class MockTransport implements Transport {
             label: "Other supporting files",
             accept: [".pdf", ".docx", ".zip", ".jpg", ".png"],
             multiple: true,
-            maxFiles: 5,
-            maxSizeMB: 15,
+            validations: { max: 5, maxSizeMB: 15 },
           },
         });
         break;
@@ -242,7 +238,7 @@ export class MockTransport implements Transport {
             label: "Phone number",
             placeholder: "+91 98765 43210",
             inputType: "tel",
-            pattern: "^[0-9+ -]{7,15}$",
+            validations: { pattern: "[0-9+ -]{7,15}" },
           },
         });
         break;
@@ -279,7 +275,7 @@ export class MockTransport implements Transport {
         emit({ type: "text", content: "On a scale of 1–10, how urgent is this for you?" });
         emit({
           type: "ui",
-          block: { kind: "text_input", label: "Urgency", inputType: "range", min: 1, max: 10, step: 1 },
+          block: { kind: "text_input", label: "Urgency", inputType: "range", validations: { min: 1, max: 10, step: 1 } },
         });
         break;
       }
@@ -291,7 +287,7 @@ export class MockTransport implements Transport {
         emit({ type: "text", content: "Last one — what time works best for a visit?" });
         emit({
           type: "ui",
-          block: { kind: "text_input", label: "Preferred time", inputType: "time", min: "09:00", max: "18:00" },
+          block: { kind: "text_input", label: "Preferred time", inputType: "time", validations: { min: "09:00", max: "18:00" } },
         });
         break;
       }

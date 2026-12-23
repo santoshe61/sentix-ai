@@ -23,6 +23,7 @@ import type {
 } from "@sentix-ai/types";
 import type { LanguageModel } from "ai";
 import { describeUiBlockForHistory } from "./ui-history.js";
+import { checkPendingAnswer, isQuestionBlock, rememberQuestion } from "./pending-question.js";
 import { mapHistoryToModelMessages, runTurn } from "../agent-runtime/run-turn.js";
 import { buildProcessAttachmentTool } from "../agent-runtime/process-attachment-tool.js";
 import { buildRequestOriginalAttachmentTool } from "../agent-runtime/request-original-attachment-tool.js";
@@ -229,6 +230,28 @@ export async function runTurnPipeline<TAuthUser>(
       }
     }
 
+    // An answer to a question card is checked against the rules of the card THIS server sent
+    // (remembered in the Store, never taken from the request), before moderation or the model cost
+    // anything. A failed answer is refused with the reason and the same question is shown again;
+    // the model is not called and nothing is stored in the history. A passing answer clears the
+    // pending question and the turn carries on as normal.
+    const pending = await checkPendingAnswer(deps.store, request);
+    if (pending) {
+      emitEvent({ type: "text", content: pending.issue.message });
+      emitEvent({ type: "ui", block: pending.question });
+      emitEvent({ type: "done", turnId: request.turnId });
+      deps.events.emit("turnDone", {
+        conversationId: request.conversationId,
+        turnId: request.turnId,
+        durationMs: Date.now() - turnStartedAt,
+        outcome: "success",
+        usage: usageTotal,
+        llmCallCount: 0,
+        toolCallCount: 0,
+      });
+      return;
+    }
+
     // One classifier closure reused for both the input check here and the per-text-segment
     // output check inside `emit` below — both go through the same deployment-configured model
     // (`moderateWithModel`'s own doc comment on "reuse the AI SDK itself"). Deliberately placed
@@ -356,6 +379,8 @@ export async function runTurnPipeline<TAuthUser>(
         if (event.type === "ui") {
           // B5: remember what the visitor was shown. A question rendered as a form is not
           // assistant text, so without this the next turn holds the answer and not the question.
+          // Remember a question card so the visitor's answer can be checked against it next turn.
+          if (isQuestionBlock(event.block)) await rememberQuestion(deps.store, request.conversationId, event.block);
           const description = describeUiBlockForHistory(event.block);
           const signed = description ? await persistAssistantText(deps, request, description) : undefined;
           emitEvent(signed ? { ...event, signed } : event);

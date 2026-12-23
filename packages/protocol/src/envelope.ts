@@ -103,15 +103,25 @@ export interface UserMessage {
   content: string;
   source: MessageSource;
   /**
-   * Present when the user tapped an `options` entry. `value` is the machine value of the option
-   * (`options[].value`); `content` still carries the option's label for display and for servers
-   * that predate this field, so an old server just sees the label as ordinary text. Additive:
-   * an old server ignores unknown request fields, an old widget never sends it.
+   * Present when the user answered an `options` block. `value` is the machine value of the chosen
+   * option (`options[].value`), or an array of them when the block was `multiple` (the array is
+   * how a server tells a multi answer from a single one). `content` still carries the option
+   * labels for display and for servers that predate this field, so an old server just sees the
+   * labels as ordinary text.
    *
    * The reserved value `"__start__"` (see `GUIDED_START_VALUE`) asks a guided server to show its
    * start node; an LLM server treats such a turn as an empty message.
    */
-  selection?: { value: string };
+  selection?: { value: string | string[] };
+  /**
+   * True when this message is the user's answer to the question card (`text_input`, `options` or
+   * `attachment_request`) the server last sent, as opposed to something typed into the composer.
+   * An LLM server then checks the answer against the rules of THAT card, which it remembers itself
+   * (never rules the client reports), before the model is called; a failed answer is refused with
+   * the reason and the question is asked again. Guided servers do not need it: they always know
+   * which node is waiting. Additive: an old server ignores it, an old widget never sends it.
+   */
+  answer?: boolean;
 }
 
 /** Reserved `selection.value` a widget sends (with `features.startOnOpen`) to open a guided

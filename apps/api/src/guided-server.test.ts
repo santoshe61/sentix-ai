@@ -51,7 +51,6 @@ const flow: GuidedFlow<TestUser> = {
       kind: "attach",
       prompt: "Send a photo",
       accept: "image",
-      maxFiles: 1,
       onFiles: async (_ctx, files) => {
         filesSeen.push(files);
         return { messages: [`Got ${files[0].filename}`], next: "billing" };
@@ -189,6 +188,24 @@ describe("createGuidedServer — turns over real HTTP", () => {
 
     const long = await turn("c-long", { content: "word ".repeat(1500) });
     assert.equal(long[0].type === "error" && long[0].error.code, "input_too_long");
+  });
+
+  it("accepts a multi-select array as selection.value but rejects arrays that are too big or hold non-strings", async () => {
+    const send = async (value: unknown): Promise<ChatEvent[]> => {
+      const response = await fetch(`${baseUrl}/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationId: `c-arr-${nextTurnId()}`, turnId: nextTurnId(), message: { content: "x", source: "user", selection: { value } } }),
+      });
+      return parseFrames(await response.text()).map((m) => m.event);
+    };
+    const code = (frames: ChatEvent[]): string | false => frames[0].type === "error" && frames[0].error.code;
+
+    // A well-formed array reaches the engine (which then reads it as an unknown pick, no error).
+    assert.notEqual(code(await send(["a", "b"])), "invalid_selection");
+    assert.equal(code(await send(["a", 7])), "invalid_selection");
+    assert.equal(code(await send(Array.from({ length: 101 }, (_, i) => `v${i}`))), "invalid_selection");
+    assert.equal(code(await send(["x".repeat(201)])), "invalid_selection");
   });
 });
 

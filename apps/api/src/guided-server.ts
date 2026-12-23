@@ -50,6 +50,22 @@ export const GUIDED_MAX_INPUT_TOKENS = 500;
 const MAX_FILES_PER_TURN = 20;
 /** Longest accepted `selection.value`; real values are short ids. */
 const MAX_SELECTION_LENGTH = 200;
+/** Most values accepted in one multi-select `selection.value` array. */
+const MAX_SELECTION_COUNT = 100;
+
+/**
+ * Whether a request's `selection.value` has the shape the protocol allows: one short string, or an
+ * array of short strings (a multi-select answer) of bounded size. Whether the values are actually
+ * on offer is the engine's job, not this check's.
+ */
+function isValidSelectionValue(value: unknown): value is string | string[] {
+  if (typeof value === "string") return value.length <= MAX_SELECTION_LENGTH;
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_SELECTION_COUNT &&
+    value.every((v) => typeof v === "string" && v.length <= MAX_SELECTION_LENGTH)
+  );
+}
 /** Default idle lifetime of a conversation's saved state. */
 const DEFAULT_CONVERSATION_TTL_SECONDS = 1800;
 
@@ -185,7 +201,7 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
         throw validationError("input_too_long", "That message is too long. Please shorten it.");
       }
       const selection = message.selection;
-      if (selection !== undefined && (typeof selection !== "object" || selection === null || typeof selection.value !== "string" || selection.value.length > MAX_SELECTION_LENGTH)) {
+      if (selection !== undefined && (typeof selection !== "object" || selection === null || !isValidSelectionValue(selection.value))) {
         throw validationError("invalid_selection", "The selected option was not understood.");
       }
 

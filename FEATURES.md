@@ -317,9 +317,9 @@ On the widget set `features: { startOnOpen: true }` so the menu appears when the
 
 | `kind` | What it does |
 |---|---|
-| `message` | Shows `text` and a list of `options`. Both can be functions (`ctx => ...`) so a list can be built per user at runtime. |
-| `ask` | Asks one question as a text input. `input` takes the same fields as a `text_input` block (`inputType`, `min`, `max`, `pattern`, ...). `validate(value, ctx)` returns an error text to ask again, or `null`. The answer is saved in `ctx.fields[save]`. |
-| `attach` | Asks for files (`accept`, `maxFiles`, `maxSizeMB`). `combine` makes the widget merge pictures into one image. `skip` adds a skip choice. `onFiles(ctx, files)` receives files whose size and real content type the server already verified. |
+| `message` | Shows `text` and a list of `options`. Both can be functions (`ctx => ...`) so a list can be built per user at runtime. Takes the options-block fields `display` (`"list"` or `"select"`), `searchable`, `defaultValue`, `validations`. With `multiple: true` (plus `save` and `next`) the visitor ticks several options and presses its own Submit; the array is saved in `ctx.fields[save]`, every pick's `set` is merged, and the flow goes on to `next` (options then need no `next` of their own). |
+| `ask` | Asks one question as a text input. `input` takes the same fields as a `text_input` block (`inputType`, `required`, `defaultValue`, `validations: { pattern, min, max, step, minLength, maxLength }`). The server checks them, then `validate(value, ctx)` returns an error text to ask again, or `null`. The answer is saved in `ctx.fields[save]`. |
+| `attach` | Asks for files (`accept`, `multiple`, `required`, `validations: { min, max, maxSizeMB }`). `combine` makes the widget merge pictures into one image. `skip` adds a skip choice. `onFiles(ctx, files)` receives files whose size and real content type the server already verified. |
 | `action` | Runs your code `run(ctx)` and shows `messages`, `options`, a `link`, merges `set` into the fields, and moves to `next`. Runs only after an explicit tap or answer, never from free text. |
 | `end` | Final text, and `next` to go back (default: the start node). |
 | `handoff` | Reserved. The validator rejects it. |
@@ -808,14 +808,28 @@ and guided nodes produce them for you.
 
 | Kind | Fields | Rendered as |
 |---|---|---|
-| `text_input` | `label`, `placeholder?`, `inputType?` (`text`, `multiline`, `number`, `date`, `month`, `week`, `time`, `range`, `email`, `tel`, `mobile`, `url`), `min?`, `max?`, `step?`, `minLength?`, `maxLength?`, `pattern?` | An input with built-in validation |
-| `options` | `label`, `options[] { label, value, description? }`, `multiple?` | Tap buttons; `description` shows as a muted second line |
-| `attachment_request` | `label`, `accept`, `multiple?`, `maxFiles?`, `maxSizeMB?`, `combine?` | A file picker card |
-| `link_button` | `label`, `url`, `newTab?` | A button; only `https:` and same-origin URLs open |
+| `text_input` | `label`, `placeholder?`, `inputType?` (`text`, `multiline`, `number`, `date`, `month`, `week`, `time`, `range`, `email`, `tel`, `mobile`, `url`), `required?`, `defaultValue?`, `validations?` | An input; Submit stays disabled until the answer passes |
+| `options` | `label`, `options[] { label, value, description? }`, `multiple?`, `display?` (`"list"` or `"select"`), `searchable?`, `required?`, `defaultValue?`, `validations?` | `"list"`: tap buttons (radio/checkbox style with `multiple`); `description` shows as a muted second line. `"select"`: a dropdown with its own Submit; `searchable` makes it a combobox, and `multiple` shows removable pills |
+| `attachment_request` | `label`, `accept`, `multiple?`, `required?`, `validations?`, `combine?` | A file picker card |
+| `link_button` | `label`, `url`, `newTab?`, `display?` (`"button"` or `"text"`) | A button or a text link; only `https:` and same-origin URLs open |
 | `download_artifact` | `filename`, `mimeType`, `size`, `url` | A download card |
 | `request_original_attachment` | `attachmentId` | Internal: asks the widget to resend an original |
 
 An unknown block kind shows a "can't display this" card and does not lock the composer.
+
+**`validations`** is one flat object, the same on every question block: `pattern` (must match the whole
+answer), `min`, `max`, `step` (numbers, dates, times), `minLength`, `maxLength` (text), `maxSizeMB`
+(per file). On an `options` block with `multiple`, and on an `attachment_request`, `min`/`max` count
+the picks or files. `required` defaults to `true`. The widget disables Submit until the answer passes,
+and the server re-checks it against the block **it** sent (guided: the node it is waiting on; LLM: the
+last question card of that conversation, which the widget flags with `message.answer`). A refused
+answer gets the reason as text, the question is shown again, and the model is not called. The shared
+function is `validateAnswer(block, value)` in `@sentix-ai/protocol`.
+
+**`FormEvent`, stage `"answered"`** fires first, with the raw answer and before anything is sent or
+locked; it is awaited, and a listener may set `event.value` (or `event.files` for an upload) to change
+what is sent, for example to compress or join images. A replacement that breaks the block's rules is
+ignored. Upload answers use `type: "file"`.
 
 ---
 

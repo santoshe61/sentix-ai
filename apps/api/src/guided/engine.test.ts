@@ -95,8 +95,7 @@ function makeFlow(probe: Probe): GuidedFlow<TestUser> {
         kind: "attach",
         prompt: "Send up to 2 photos",
         accept: "image",
-        maxFiles: 2,
-        maxSizeMB: 1,
+        validations: { max: 2, maxSizeMB: 1 },
         combine: { maxFiles: 2, format: "webp" },
         skip: { label: "Skip photos", next: "billing" },
         onFiles: async (_ctx, files) => {
@@ -553,8 +552,7 @@ test("attach: the request carries limits and combine; files reach onFiles; limit
     label: "Send up to 2 photos",
     accept: "image",
     multiple: true,
-    maxFiles: 2,
-    maxSizeMB: 1,
+    validations: { max: 2, maxSizeMB: 1 },
     combine: { maxFiles: 2, format: "webp" },
   });
   assert.deepEqual(
@@ -720,4 +718,212 @@ test("deriveUserBindingKey: uses an id when present, otherwise a stable hash", (
   assert.equal(deriveUserBindingKey(undefined), null);
   assert.equal(deriveUserBindingKey({ a: 1, b: 2 }), deriveUserBindingKey({ b: 2, a: 1 }));
   assert.notEqual(deriveUserBindingKey({ a: 1 }), deriveUserBindingKey({ a: 2 }));
+});
+
+// ---------------------------------------------------------------------------------------------
+// Shared input fields: display / searchable / multiple / required / validations
+// ---------------------------------------------------------------------------------------------
+
+/** A small flow whose nodes exercise the dropdown, multi-pick and validated-question features. */
+function inputFlow(): GuidedFlow<TestUser> {
+  return {
+    start: "start",
+    onUnmatched: "start",
+    nodes: {
+      start: {
+        kind: "message",
+        text: "Pick a task",
+        options: [
+          { label: "Pick a city", value: "city", next: "city" },
+          { label: "Pick toppings", value: "toppings", next: "toppings" },
+          { label: "Give a pincode", value: "pin", next: "pin" },
+          { label: "Give a nickname", value: "nick", next: "nick" },
+          { label: "Send photos", value: "photos", next: "photos" },
+        ],
+      },
+      city: {
+        kind: "message",
+        text: "Which city?",
+        display: "select",
+        searchable: true,
+        defaultValue: "blr",
+        options: [
+          { label: "Bengaluru", value: "blr", next: "done" },
+          { label: "Mumbai", value: "bom", next: "done" },
+        ],
+      },
+      toppings: {
+        kind: "message",
+        text: "Which toppings?",
+        multiple: true,
+        display: "select",
+        validations: { min: 1, max: 2 },
+        save: "toppings",
+        next: "done",
+        options: [
+          { label: "Cheese", value: "cheese", set: { cheesy: true } },
+          { label: "Olives", value: "olives" },
+          { label: "Corn", value: "corn" },
+        ],
+      },
+      pin: {
+        kind: "ask",
+        prompt: "Your pincode?",
+        input: { validations: { pattern: "[0-9]{6}" } },
+        save: "pin",
+        next: "done",
+      },
+      nick: {
+        kind: "ask",
+        prompt: "A nickname? (optional)",
+        input: { required: false, validations: { maxLength: 5 } },
+        save: "nick",
+        next: "done",
+      },
+      photos: {
+        kind: "attach",
+        prompt: "Send up to 3 photos",
+        accept: "image",
+        multiple: true,
+        validations: { min: 2, max: 3 },
+        onFiles: async (_ctx, files) => ({ messages: [`Got ${files.length}`], next: "done" }),
+      },
+      done: { kind: "end", text: "Thanks." },
+    },
+  };
+}
+
+const smallFile = (): GuidedFile => ({ filename: "a.png", mimeType: "image/png", size: 10, data: new Uint8Array(1) });
+
+test("a message node's display fields travel on the options block; a plain node adds none", async () => {
+  const h = harness({ flow: inputFlow() });
+  const menu = optionsOf(await h.turn({ selectionValue: GUIDED_START_VALUE }));
+  assert.ok(menu);
+  // Byte-for-byte what older servers sent: no extra keys on a plain list.
+  assert.deepEqual(Object.keys(menu).sort(), ["kind", "label", "options"]);
+
+  const city = optionsOf(await h.turn({ selectionValue: "city" }));
+  assert.equal(city?.display, "select");
+  assert.equal(city?.searchable, true);
+  assert.equal(city?.defaultValue, "blr");
+  assert.equal(city?.multiple, undefined);
+});
+
+test("the engine's own cards (a shortlist, the menu button) stay plain buttons", async () => {
+  const h = harness({ flow: inputFlow() });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "city" });
+  // A vague message on the dropdown node gets the engine's own "did you mean" card.
+  const events = await h.turn({ text: "bengal" });
+  const card = optionsOf(events);
+  assert.ok(card);
+  assert.equal(card.display, undefined);
+  assert.equal(card.searchable, undefined);
+});
+
+test("multiple: an array answer is saved, each pick's set is merged, and the node's next runs", async () => {
+  const h = harness({ flow: inputFlow() });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const card = optionsOf(await h.turn({ selectionValue: "toppings" }));
+  assert.equal(card?.multiple, true);
+  assert.equal(card?.display, "select");
+  assert.deepEqual(card?.validations, { min: 1, max: 2 });
+
+  const events = await h.turn({ selectionValue: ["cheese", "corn"], text: "Cheese, Corn" });
+  assert.deepEqual(texts(events), ["Thanks."]);
+  const fields = (h.store.data.get("guided:state:c1") as { fields: Record<string, unknown> }).fields;
+  assert.deepEqual(fields["toppings"], ["cheese", "corn"]);
+  assert.equal(fields["cheesy"], true);
+  assert.equal(lastStep(h).matchedBy, "selection");
+});
+
+test("multiple: a pick outside the offered values, or outside min/max, is refused and the card shown again", async () => {
+  const h = harness({ flow: inputFlow() });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "toppings" });
+
+  const forged = await h.turn({ selectionValue: ["cheese", "pineapple"], text: "x" });
+  assert.deepEqual(texts(forged), ["Choose one of the listed options."]);
+  assert.equal(optionsOf(forged)?.multiple, true);
+  assert.equal(lastStep(h).matchedBy, "none");
+
+  const tooMany = await h.turn({ selectionValue: ["cheese", "olives", "corn"], text: "x" });
+  assert.deepEqual(texts(tooMany), ["Choose at most 2."]);
+
+  const none = await h.turn({ selectionValue: [], text: "" });
+  assert.deepEqual(texts(none), ["That doesn't look right. Please try again."]);
+
+  // Nothing was saved by any of those, and the user is still on the node.
+  const state = h.store.data.get("guided:state:c1") as { nodeId: string; fields: Record<string, unknown> };
+  assert.equal(state.nodeId, "toppings");
+  assert.equal(state.fields["toppings"], undefined);
+});
+
+test("multiple: one tapped value (a channel with no multi-select, such as WhatsApp) counts as a pick of that one", async () => {
+  const h = harness({ flow: inputFlow() });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "toppings" });
+  const events = await h.turn({ selectionValue: "olives", text: "Olives" });
+  assert.deepEqual(texts(events), ["Thanks."]);
+  const fields = (h.store.data.get("guided:state:c1") as { fields: Record<string, unknown> }).fields;
+  assert.deepEqual(fields["toppings"], ["olives"]);
+});
+
+test("multiple: typing 'menu' still leaves the node", async () => {
+  const h = harness({ flow: inputFlow() });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "toppings" });
+  const events = await h.turn({ text: "menu" });
+  assert.deepEqual(texts(events), ["Pick a task"]);
+  assert.equal(lastStep(h).matchedBy, "command");
+});
+
+test("ask: validations are enforced by the server, in front of the author's own validate", async () => {
+  const h = harness({ flow: inputFlow() });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const asked = await h.turn({ selectionValue: "pin" });
+  const field = asked.find((e) => e.type === "ui" && e.block.kind === "text_input");
+  assert.ok(field && field.type === "ui");
+  assert.deepEqual((field.block as { validations?: unknown }).validations, { pattern: "[0-9]{6}" });
+
+  const wrong = await h.turn({ text: "56000" });
+  assert.deepEqual(texts(wrong), ["That answer is not in the expected format."]);
+  assert.ok(wrong.some((e) => e.type === "ui" && e.block.kind === "text_input"), "asked again");
+
+  const right = await h.turn({ text: "560001" });
+  assert.deepEqual(texts(right), ["Thanks."]);
+  assert.equal((h.store.data.get("guided:state:c1") as { fields: Record<string, unknown> }).fields["pin"], "560001");
+});
+
+test("ask: a required question refuses an empty answer; required:false accepts it", async () => {
+  const h = harness({ flow: inputFlow() });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "pin" });
+  assert.deepEqual(texts(await h.turn({ text: "" })), ["That doesn't look right. Please try again."]);
+
+  await h.turn({ text: "menu" });
+  await h.turn({ selectionValue: "nick" });
+  assert.deepEqual(texts(await h.turn({ text: "toolongname" })), ["Use at most 5 characters."]);
+  const skipped = await h.turn({ text: "" });
+  assert.deepEqual(texts(skipped), ["Thanks."]);
+  assert.equal((h.store.data.get("guided:state:c1") as { fields: Record<string, unknown> }).fields["nick"], "");
+});
+
+test("attach: validations.min and validations.max bound the file count; multiple allows several", async () => {
+  const h = harness({ flow: inputFlow() });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const asked = await h.turn({ selectionValue: "photos" });
+  const request = asked.find((e) => e.type === "ui" && e.block.kind === "attachment_request");
+  assert.ok(request && request.type === "ui");
+  assert.deepEqual(request.block, {
+    kind: "attachment_request",
+    label: "Send up to 3 photos",
+    accept: "image",
+    multiple: true,
+    validations: { min: 2, max: 3 },
+  });
+
+  assert.match(texts(await h.turn({ files: [smallFile()] }))[0], /at least 2/);
+  assert.match(texts(await h.turn({ files: [smallFile(), smallFile(), smallFile(), smallFile()] }))[0], /more files/);
+  assert.deepEqual(texts(await h.turn({ files: [smallFile(), smallFile()] })), ["Got 2", "Thanks."]);
 });

@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { blockQuery, buildConstraintsFor, formEventTypeFor } from "./widget.js";
-import type { OptionsBlock, TextInputBlock } from "@sentix-ai/protocol";
+import type { AttachmentRequestBlock, OptionsBlock, TextInputBlock } from "@sentix-ai/protocol";
 
 /**
  * Covers the wire-`UiBlock` → `FormEvent` mapping helpers in `widget.ts` — the collapsing rules
@@ -43,8 +43,11 @@ describe("formEventTypeFor", () => {
     }
   });
 
+  it("maps an attachment request to 'file'", () => {
+    assert.equal(formEventTypeFor({ kind: "attachment_request", label: "L", accept: "any" }), "file");
+  });
+
   it("returns undefined for block kinds FormEvent doesn't cover", () => {
-    assert.equal(formEventTypeFor({ kind: "attachment_request", label: "L", accept: "any" }), undefined);
     assert.equal(
       formEventTypeFor({ kind: "download_artifact", filename: "a", mimeType: "a", size: 1, url: "a" }),
       undefined,
@@ -70,8 +73,18 @@ describe("buildConstraintsFor", () => {
     assert.equal(buildConstraintsFor(block), undefined);
   });
 
-  it("returns only the constraint fields that are actually set", () => {
-    const block: TextInputBlock = { kind: "text_input", label: "L", min: 1, max: 10 };
-    assert.deepEqual(buildConstraintsFor(block), { min: 1, max: 10, step: undefined, maxLength: undefined, minLength: undefined, pattern: undefined });
+  it("returns the block's own validations, nothing renamed", () => {
+    const block: TextInputBlock = { kind: "text_input", label: "L", validations: { min: 1, max: 10 } };
+    assert.deepEqual(buildConstraintsFor(block), { min: 1, max: 10 });
+  });
+
+  it("adds required, and fills in the built-in rules of an input type", () => {
+    const block: TextInputBlock = { kind: "text_input", label: "L", inputType: "mobile", required: false };
+    assert.deepEqual(buildConstraintsFor(block), { pattern: "^[6-9][0-9]{9}$", minLength: 10, maxLength: 10, required: false });
+  });
+
+  it("covers an upload's file count and size limits", () => {
+    const block: AttachmentRequestBlock = { kind: "attachment_request", label: "L", accept: "image", validations: { max: 3, maxSizeMB: 5 } };
+    assert.deepEqual(buildConstraintsFor(block), { max: 3, maxSizeMB: 5 });
   });
 });

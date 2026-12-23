@@ -1357,3 +1357,105 @@ describe("runTurnPipeline — the model remembers what it asked (B5)", () => {
     assert.ok(saved.some((m) => m.role === "assistant" && m.content.includes("What is your pincode?")));
   });
 });
+
+describe("runTurnPipeline — an answer is checked against the question the server sent", () => {
+  const inputSchema = z.object({ topic: z.string() });
+  const usage = {
+    inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 2, text: 2, reasoning: undefined },
+  };
+
+  /** Turn one: the model calls `askPincode`, then speaks. Turn two (only if reached): says "Thanks." */
+  function scriptedModel(): MockLanguageModelV4 {
+    const speak = (text: string) => ({
+      stream: convertArrayToReadableStream([
+        { type: "stream-start" as const, warnings: [] },
+        { type: "text-start" as const, id: "t" },
+        { type: "text-delta" as const, id: "t", delta: text },
+        { type: "text-end" as const, id: "t" },
+        { type: "finish" as const, finishReason: { unified: "stop" as const, raw: undefined }, usage },
+      ]),
+    });
+    return new MockLanguageModelV4({
+      doStream: [
+        {
+          stream: convertArrayToReadableStream([
+            { type: "stream-start" as const, warnings: [] },
+            { type: "tool-call" as const, toolCallId: "c1", toolName: "askPincode", input: JSON.stringify({ topic: "delivery" }) },
+            { type: "finish" as const, finishReason: { unified: "tool-calls" as const, raw: undefined }, usage },
+          ]),
+        },
+        speak("One moment."),
+        speak("Thanks."),
+      ],
+    });
+  }
+
+  const askTool: ToolDefinition<typeof inputSchema> = {
+    name: "askPincode",
+    description: "Asks the visitor for their pincode.",
+    inputSchema,
+    async execute() {
+      return { ui: { kind: "text_input", label: "Pincode?", validations: { pattern: "[0-9]{6}" } } };
+    },
+  };
+
+  function makeDeps(model: MockLanguageModelV4): TurnPipelineDeps<unknown> {
+    const store = new MemoryStore();
+    const events = new ServerEventBus();
+    return fakeDeps({
+      store,
+      events,
+      tools: [askTool],
+      guardrails: { moderation: { categories: OFF_MODERATION } },
+      gateway: new DefaultExecutionGateway({}, store, events),
+      systemPrompt: "x",
+      model,
+    });
+  }
+
+  async function run(deps: TurnPipelineDeps<unknown>, turnId: string, content: string, answer?: boolean): Promise<ChatStreamMessage[]> {
+    const sent: ChatStreamMessage[] = [];
+    await runTurnPipeline(
+      deps,
+      fakeRequest({ turnId, message: { content, source: "user", ...(answer ? { answer: true } : {}) } }),
+      (m) => sent.push(m),
+      new AbortController().signal,
+    );
+    return sent;
+  }
+
+  it("refuses an answer that breaks the card's rule: reason and card again, and the model is not called", async () => {
+    const model = scriptedModel();
+    const deps = makeDeps(model);
+    await run(deps, "turn-1", "ask me");
+    const callsAfterQuestion = model.doStreamCalls.length;
+
+    const sent = await run(deps, "turn-2", "12ab", true);
+    const kinds = sent.map((m) => m.event.type);
+    assert.deepEqual(kinds, ["text", "ui", "done"]);
+    assert.equal(model.doStreamCalls.length, callsAfterQuestion, "the model must not run for a refused answer");
+    const card = sent[1].event;
+    assert.ok(card.type === "ui" && card.block.kind === "text_input");
+
+    // Still pending: a later valid answer goes through to the model and clears the question.
+    const ok = await run(deps, "turn-3", "560001", true);
+    assert.ok(ok.some((m) => m.event.type === "text" && m.event.content === "Thanks."));
+    assert.ok(model.doStreamCalls.length > callsAfterQuestion);
+  });
+
+  it("does not hold back a plain typed message or a turn with no pending question", async () => {
+    const model = scriptedModel();
+    const deps = makeDeps(model);
+    await run(deps, "turn-1", "ask me");
+    // Typed text is not marked as an answer, so it is never checked.
+    const typed = await run(deps, "turn-2", "never mind", false);
+    // Turn one used the scripted tool call and "One moment."; this turn reaching the model gets "Thanks.".
+    assert.ok(typed.some((m) => m.event.type === "text" && m.event.content === "Thanks."));
+
+    // An answer flagged for a conversation with nothing pending (expired, or forged) just proceeds.
+    const fresh = makeDeps(scriptedModel());
+    const forged = await run(fresh, "turn-1", "whatever", true);
+    assert.ok(forged.some((m) => m.event.type === "ui"));
+  });
+});
