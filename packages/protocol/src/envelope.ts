@@ -1,5 +1,5 @@
 import type { ConversationId, TurnId, TurnSequence, ToolCallId } from "./identifiers.js";
-import type { UiBlock } from "./ui-schema.js";
+import type { FormAnswer, LocationAnswer, UiBlock } from "./ui-schema.js";
 import type { ChatError } from "./error.js";
 import type { SignedMessage } from "./transcript.js";
 
@@ -23,7 +23,7 @@ export interface TextEvent {
  * Safe UX metadata authored by the runtime/tool layer, never the model's raw chain-of-thought
  * streamed verbatim — both a privacy concern (unintended leakage) and a trust-model one (see
  * the Trust model decision: reasoning text is untrusted-content surface). `label` is an open
- * string, not a fixed enum — "thinking"/"searching" are presets, not the ceiling.
+ * string, not a fixed enum — "typing"/"searching" are presets, not the ceiling.
  */
 export interface StatusEvent {
   type: "status";
@@ -103,15 +103,49 @@ export interface UserMessage {
   content: string;
   source: MessageSource;
   /**
-   * Present when the user tapped an `options` entry. `value` is the machine value of the option
-   * (`options[].value`); `content` still carries the option's label for display and for servers
-   * that predate this field, so an old server just sees the label as ordinary text. Additive:
-   * an old server ignores unknown request fields, an old widget never sends it.
+   * Present when the user answered an `options` block. `value` is the machine value of the chosen
+   * option (`options[].value`), or an array of them when the block was `multiple` (the array is
+   * how a server tells a multi answer from a single one). `content` still carries the option
+   * labels for display and for servers that predate this field, so an old server just sees the
+   * labels as ordinary text.
    *
    * The reserved value `"__start__"` (see `GUIDED_START_VALUE`) asks a guided server to show its
    * start node; an LLM server treats such a turn as an empty message.
    */
-  selection?: { value: string };
+  selection?: { value: string | string[] };
+  /**
+   * True when this message is the user's answer to the question card (`text_input`, `options` or
+   * `attachment_request`) the server last sent, as opposed to something typed into the composer.
+   * An LLM server then checks the answer against the rules of THAT card, which it remembers itself
+   * (never rules the client reports), before the model is called; a failed answer is refused with
+   * the reason and the question is asked again. Guided servers do not need it: they always know
+   * which node is waiting. Additive: an old server ignores it, an old widget never sends it.
+   */
+  answer?: boolean;
+  /**
+   * The earlier message this one replies to, when the user quoted it (WhatsApp's swipe-reply).
+   * `content` is the words of the quoted message. A channel fills it from its own copy of what it
+   * sent (WhatsApp only tells us the quoted message's id), and an LLM server hands it to the model
+   * as a short "In reply to: ..." line in front of the message, so "yes, that one" has something
+   * to point at. It is treated as user-typed text: clipped, size-checked and moderated like the
+   * message itself. A guided server ignores it. Additive: an old server ignores it too.
+   */
+  replyTo?: { content: string };
+  /**
+   * The place the user shared, as the answer to a `location_request` block (or sent on its own,
+   * for instance a WhatsApp location message nobody asked for). `content` carries only a short
+   * readable note, never the coordinates: a server builds the line the model sees from this
+   * field (after checking it), so the numbers a client typed into `content` are never trusted.
+   * Personal data: kept out of logs and events. Additive: an old server ignores it.
+   */
+  location?: LocationAnswer;
+  /**
+   * The answers of a `form` block, by field key. `content` carries only a short readable note; a
+   * server builds the line the model sees from this field (after checking it against the form it
+   * sent), so values a client typed into `content` are never trusted. Personal data: kept out of
+   * logs and events. Additive: an old server ignores it.
+   */
+  form?: FormAnswer;
 }
 
 /** Reserved `selection.value` a widget sends (with `features.startOnOpen`) to open a guided

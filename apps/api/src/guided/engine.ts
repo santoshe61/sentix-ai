@@ -1,4 +1,15 @@
-import { GUIDED_START_VALUE, type ChatError, type ChatEvent, type UiBlock } from "@sentix-ai/protocol";
+import {
+  GUIDED_START_VALUE,
+  validateAnswer,
+  type AnswerIssue,
+  type AttachmentRequestBlock,
+  type ChatError,
+  type ChatEvent,
+  type LocationAnswer,
+  type LocationRequestBlock,
+  type OptionsBlock,
+  type TextInputBlock,
+} from "@sentix-ai/protocol";
 import type {
   ActionNode,
   ActionResult,
@@ -14,7 +25,10 @@ import type {
   GuidedStrings,
   IntentCandidate,
   IntentMatcher,
+  LocateNode,
   MessageNode,
+  MultiMessageNode,
+  MultiOption,
   Store,
 } from "@sentix-ai/types";
 import { authzError, internalError } from "../errors/chat-error.js";
@@ -122,13 +136,17 @@ export interface GuidedTurnInput<TAuthUser> {
   turnId: string;
   /** The message text (an option's label when the user tapped one). May be empty. */
   text: string;
-  /** `message.selection.value` when the user tapped an option. */
-  selectionValue?: string;
+  /** `message.selection.value` when the user answered an options card: the tapped option's value,
+   *  or an array of values for a `multiple` card. */
+  selectionValue?: string | string[];
   /** The verified user, or undefined for an anonymous visitor. */
   authUser?: TAuthUser;
   locale?: string;
   /** Files delivered with this turn, already checked for size and real content type. */
   files?: GuidedFile[];
+  /** The place the user shared (`message.location`), already shape-checked by the server. Personal
+   *  data: it is saved in the node's field and never put in an event. */
+  location?: LocationAnswer;
   /**
    * Aborted when the client has gone away. The engine then finishes without starting anything
    * new that has side effects: an `action` or file handler that has not started yet is skipped
@@ -408,6 +426,15 @@ export class GuidedEngine<TAuthUser = unknown> {
       await this.handleFiles(run, node, input.files);
       return;
     }
+    if (node.kind === "locate") {
+      await this.handleLocation(run, node);
+      return;
+    }
+    // A pick of several is one answer to the whole card, not a choice among routes.
+    if (node.kind === "message" && node.multiple === true) {
+      await this.handleMultiAnswer(run, node);
+      return;
+    }
     await this.handleChoice(run, node);
   }
 
@@ -586,7 +613,14 @@ export class GuidedEngine<TAuthUser = unknown> {
     }
     if (node.requiresAuth && !this.isLoggedIn(run)) return this.renderAuthRequired(run);
 
-    const complaint = text === "" ? this.strings.invalidAnswer : node.validate?.(text, this.context(run));
+    // The rules the question carried (`required`, `validations`, the input type's own shape) are
+    // checked here against the node's definition, never against anything the widget reports: a
+    // client that skipped its own checks still cannot get a bad answer through. The author's own
+    // `validate` only runs on an answer that already passed them.
+    const issue = validateAnswer(this.textInputBlock(run, node), text);
+    // An empty answer that got past the check above is a skipped optional question (`required:
+    // false`); there is nothing for the author's `validate` to look at.
+    const complaint = issue ? this.issueText(issue) : text === "" ? null : node.validate?.(text, this.context(run));
     if (typeof complaint === "string") {
       // Rejected: say why and ask again. The saved state is unchanged.
       run.matchedBy = "none";
@@ -600,23 +634,56 @@ export class GuidedEngine<TAuthUser = unknown> {
     await this.enterNode(run, node.next);
   }
 
+  /**
+   * The user's turn answers a `locate` node: it should carry a shared place (`input.location`).
+   *
+   * The place is checked against THIS node's own block (`required`, valid ranges), never against
+   * anything the widget reports. A turn with no place is asked again, except that an empty one on
+   * an optional node means "skip" (nothing is saved). Typed words are not an address here: the
+   * answer must be a real place, so the question is shown again with the reason. The global
+   * commands ("menu", ...) still work as a way out. The place is saved in `ctx.fields[save]` and is
+   * deliberately not mentioned in any event.
+   */
+  private async handleLocation(run: TurnRun<TAuthUser>, node: LocateNode<TAuthUser>): Promise<void> {
+    const text = run.input.text.trim();
+    const place = run.input.location;
+
+    if (GLOBAL_COMMANDS.has(normalizeText(text))) {
+      run.matchedBy = "command";
+      return this.restart(run);
+    }
+    if (node.requiresAuth && !this.isLoggedIn(run)) return this.renderAuthRequired(run);
+
+    // No place and no words on an optional question is the user choosing to skip it.
+    const skipped = place === undefined && text === "" && node.required === false;
+    // Words without a place are never an answer, even to an optional question.
+    const issue = skipped ? null : place === undefined && text !== "" ? ({ code: "required", message: "" } satisfies AnswerIssue) : validateAnswer(this.locationBlock(run, node), place);
+    if (issue) {
+      run.matchedBy = "none";
+      run.emit({ type: "text", content: this.issueText(issue) });
+      await this.renderLocate(run, node);
+      return;
+    }
+
+    run.matchedBy = "selection";
+    if (place !== undefined) run.state.fields[node.save] = place;
+    await this.enterNode(run, node.next);
+  }
+
   /** The user's turn carries files for an `attach` node. */
   private async handleFiles(run: TurnRun<TAuthUser>, node: AttachNode<TAuthUser>, files: GuidedFile[]): Promise<void> {
     if (node.requiresAuth && !this.isLoggedIn(run)) return this.renderAuthRequired(run);
 
-    // `combine` is a widget-side feature: the server just receives the (already merged) file.
-    // An older widget that ignores `combine` sends the pictures separately, so allow up to the
-    // combine limit as well.
-    const maxFiles = node.maxFiles ?? node.combine?.maxFiles ?? 1;
-    if (files.length > maxFiles) {
+    // The same rules the file request carried (count, size per file), checked against the node's
+    // own definition. `combine` is a widget-side feature: the server just receives the (already
+    // merged) file, but an older widget that ignores `combine` sends the pictures separately, so
+    // `attachBlock` allows up to the combine limit as well.
+    const issue = validateAnswer(this.attachBlock(node), files);
+    if (issue) {
       run.matchedBy = "none";
-      run.emit({ type: "text", content: this.strings.tooManyFiles });
-      await this.renderAttach(run, node);
-      return;
-    }
-    if (node.maxSizeMB !== undefined && files.some((file) => file.size > node.maxSizeMB! * 1024 * 1024)) {
-      run.matchedBy = "none";
-      run.emit({ type: "text", content: this.strings.fileTooLarge });
+      // The two limits have their own wording in `GuidedStrings`; anything else uses the
+      // protocol's message.
+      run.emit({ type: "text", content: issue.code === "max" ? this.strings.tooManyFiles : issue.code === "maxSizeMB" ? this.strings.fileTooLarge : this.issueText(issue) });
       await this.renderAttach(run, node);
       return;
     }
@@ -625,6 +692,53 @@ export class GuidedEngine<TAuthUser = unknown> {
     this.throwIfCancelled(run);
     const result = await node.onFiles(this.context(run), files);
     await this.applyResult(run, result);
+  }
+
+  /**
+   * The user's turn answers a `multiple` message node: an array of picked option values.
+   *
+   * The array is checked against the options THIS node offered (saved in the state) and against
+   * the node's `validations`, so a forged value or a count outside `min`/`max` is refused here
+   * even if the widget let it through. An accepted answer is saved as an array in
+   * `ctx.fields[save]`, each picked option's `set` is merged in the order picked, and the flow
+   * continues at the node's `next`.
+   *
+   * A turn that is not an array answer (a typed "menu", a stray sentence, the single tap of a
+   * channel without multi-select such as WhatsApp) is read the normal way. A single tap of one
+   * offered option is the one exception: it counts as a pick of exactly that option, so a channel
+   * that can only send one value at a time still works.
+   */
+  private async handleMultiAnswer(run: TurnRun<TAuthUser>, node: MultiMessageNode<TAuthUser>): Promise<void> {
+    const { input, state } = run;
+    const sent = input.selectionValue;
+
+    // Which values this turn picked, or null when it is not an answer to the card at all.
+    let picks: string[] | null = null;
+    if (Array.isArray(sent)) {
+      picks = sent;
+    } else if (typeof sent === "string" && sent !== GUIDED_MENU_VALUE && state.offered.some((o) => o.value === sent)) {
+      picks = [sent];
+    }
+    if (picks === null) return this.handleChoice(run, node);
+
+    if (node.requiresAuth && !this.isLoggedIn(run)) return this.renderAuthRequired(run);
+
+    // Validate against what was offered, never against what the client says it was offered.
+    const issue = validateAnswer(this.optionsBlock(node, state.offered), picks);
+    if (issue) {
+      run.matchedBy = "none";
+      run.emit({ type: "text", content: this.issueText(issue) });
+      await this.reshow(run);
+      return;
+    }
+
+    run.matchedBy = "selection";
+    for (const value of picks) {
+      const option = state.offered.find((o) => o.value === value);
+      if (option?.set) Object.assign(state.fields, option.set);
+    }
+    state.fields[node.save] = picks;
+    await this.enterNode(run, node.next);
   }
 
   // ---------------------------------------------------------------------------------------
@@ -654,6 +768,8 @@ export class GuidedEngine<TAuthUser = unknown> {
         return this.renderAsk(run, node);
       case "attach":
         return this.renderAttach(run, node);
+      case "locate":
+        return this.renderLocate(run, node);
       case "action":
         return this.runAction(run, node);
       case "end":
@@ -665,38 +781,71 @@ export class GuidedEngine<TAuthUser = unknown> {
   }
 
   /** Shows a `message` node: its text, then its options. */
-  private async renderMessage(run: TurnRun<TAuthUser>, node: MessageNode<TAuthUser>): Promise<void> {
+  private async renderMessage(run: TurnRun<TAuthUser>, node: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser>): Promise<void> {
     const ctx = this.context(run);
     const text = typeof node.text === "function" ? await node.text(ctx) : node.text;
     const options = await this.resolveOptions(run, node);
     run.emit({ type: "text", content: text });
     // A runtime-built list that came out empty would leave the user stuck: offer the menu.
     run.state.offered = options.length > 0 ? options : [this.menuOption()];
-    this.emitOptions(run, run.state.offered);
+    this.emitOptions(run, run.state.offered, node);
+  }
+
+  /** The `text_input` block an `ask` node shows: the node's `input` plus its label. The same
+   *  block is what an answer is checked against, so what is asked and what is accepted agree. */
+  private textInputBlock(run: TurnRun<TAuthUser>, node: AskNode<TAuthUser>): TextInputBlock {
+    const prompt = typeof node.prompt === "function" ? node.prompt(this.context(run)) : node.prompt;
+    return { ...node.input, kind: "text_input", label: node.input.label ?? prompt };
   }
 
   /** Shows an `ask` node as a text-input card (its prompt is the card's label). */
   private async renderAsk(run: TurnRun<TAuthUser>, node: AskNode<TAuthUser>): Promise<void> {
-    const prompt = typeof node.prompt === "function" ? node.prompt(this.context(run)) : node.prompt;
     run.state.offered = [];
-    run.emit({ type: "ui", block: { ...node.input, kind: "text_input", label: node.input.label ?? prompt } });
+    run.emit({ type: "ui", block: this.textInputBlock(run, node) });
+  }
+
+  /**
+   * The `attachment_request` block an `attach` node shows, and the one uploaded files are checked
+   * against. The most files allowed is the node's `validations.max`, else the `combine` limit
+   * (an older widget that ignores `combine` sends the pictures separately), else 1, unless the node
+   * says `multiple` without a limit.
+   */
+  private attachBlock(node: AttachNode<TAuthUser>): AttachmentRequestBlock {
+    const declaredMax = node.validations?.max === undefined ? undefined : Number(node.validations.max);
+    const max = declaredMax ?? node.combine?.maxFiles ?? (node.multiple ? undefined : 1);
+    const multiple = node.multiple === true || (max !== undefined && max > 1);
+    const validations = { ...node.validations, ...(max !== undefined && max > 1 ? { max } : {}) };
+    // Without `multiple` exactly one file is accepted, so a stray `max: 1` says nothing new.
+    if (!multiple || max === 1) delete validations.max;
+    return {
+      kind: "attachment_request",
+      label: node.prompt,
+      accept: node.accept,
+      ...(multiple ? { multiple } : {}),
+      ...(node.required !== undefined ? { required: node.required } : {}),
+      ...(Object.keys(validations).length > 0 ? { validations } : {}),
+      ...(node.combine ? { combine: node.combine } : {}),
+    };
   }
 
   /** Shows an `attach` node as a file request, plus its skip choice when it has one. */
   private async renderAttach(run: TurnRun<TAuthUser>, node: AttachNode<TAuthUser>): Promise<void> {
-    const limit = node.combine?.maxFiles ?? node.maxFiles ?? 1;
-    const block: UiBlock = {
-      kind: "attachment_request",
-      label: node.prompt,
-      accept: node.accept,
-      multiple: limit > 1,
-      ...(limit > 1 ? { maxFiles: limit } : {}),
-      ...(node.maxSizeMB !== undefined ? { maxSizeMB: node.maxSizeMB } : {}),
-      ...(node.combine ? { combine: node.combine } : {}),
-    };
-    run.emit({ type: "ui", block });
+    run.emit({ type: "ui", block: this.attachBlock(node) });
     run.state.offered = node.skip ? [{ label: node.skip.label, value: GUIDED_SKIP_VALUE, next: node.skip.next }] : [];
     if (run.state.offered.length > 0) this.emitOptions(run, run.state.offered);
+  }
+
+  /** The `location_request` block a `locate` node shows, and the one a shared place is checked
+   *  against, so what is asked and what is accepted agree. */
+  private locationBlock(run: TurnRun<TAuthUser>, node: LocateNode<TAuthUser>): LocationRequestBlock {
+    const label = typeof node.prompt === "function" ? node.prompt(this.context(run)) : node.prompt;
+    return { kind: "location_request", label, ...(node.required !== undefined ? { required: node.required } : {}) };
+  }
+
+  /** Shows a `locate` node as a location card (its prompt is the card's label). */
+  private async renderLocate(run: TurnRun<TAuthUser>, node: LocateNode<TAuthUser>): Promise<void> {
+    run.state.offered = [];
+    run.emit({ type: "ui", block: this.locationBlock(run, node) });
   }
 
   /** Runs an `action` node's consumer code and shows what it returned. */
@@ -756,48 +905,77 @@ export class GuidedEngine<TAuthUser = unknown> {
     const node = this.flow.nodes[run.state.nodeId];
     if (node?.kind === "ask") return this.renderAsk(run, node);
     if (node?.kind === "attach") return this.renderAttach(run, node);
+    if (node?.kind === "locate") return this.renderLocate(run, node);
     if (run.state.offered.length === 0) run.state.offered = [this.menuOption()];
-    this.emitOptions(run, run.state.offered);
+    // The same card as before the error: a message node keeps drawing its options the way it chose.
+    this.emitOptions(run, run.state.offered, node?.kind === "message" ? node : undefined);
   }
 
   // ---------------------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------------------
 
-  /** Emits an options card for `options`. */
-  private emitOptions(run: TurnRun<TAuthUser>, options: OfferedOption[]): void {
-    run.emit({
-      type: "ui",
-      block: {
-        kind: "options",
-        label: this.strings.optionsLabel,
-        options: options.map((o) => ({ label: o.label, value: o.value, ...(o.description !== undefined ? { description: o.description } : {}) })),
-      },
-    });
+  /**
+   * The `options` block for `options`, with the display fields of `node` when a `message` node
+   * chose any. Each field is left out of the block when the node did not set it, so a plain card is
+   * byte-for-byte what older servers sent.
+   */
+  private optionsBlock(node: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser> | undefined, options: OfferedOption[]): OptionsBlock {
+    return {
+      kind: "options",
+      label: this.strings.optionsLabel,
+      options: options.map((o) => ({ label: o.label, value: o.value, ...(o.description !== undefined ? { description: o.description } : {}) })),
+      ...(node?.display !== undefined ? { display: node.display } : {}),
+      ...(node?.searchable !== undefined ? { searchable: node.searchable } : {}),
+      ...(node?.multiple === true ? { multiple: true } : {}),
+      ...(node?.defaultValue !== undefined ? { defaultValue: node.defaultValue } : {}),
+      ...(node?.validations !== undefined ? { validations: node.validations } : {}),
+    };
+  }
+
+  /**
+   * Emits an options card for `options`.
+   * @param node The `message` node the options belong to, when they are its own: it supplies
+   *   `display`, `searchable`, `multiple`, `defaultValue` and `validations`. Left out for the
+   *   engine's own cards (a shortlist, the menu button, a skip choice), which are always buttons.
+   */
+  private emitOptions(run: TurnRun<TAuthUser>, options: OfferedOption[], node?: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser>): void {
+    run.emit({ type: "ui", block: this.optionsBlock(node, options) });
+  }
+
+  /** The text to show for a failed answer. A missing answer uses the flow's own "invalid answer"
+   *  wording (`GuidedStrings.invalidAnswer`, so a translated flow stays translated); any other
+   *  rule says what was wrong. */
+  private issueText(issue: AnswerIssue): string {
+    return issue.code === "required" ? this.strings.invalidAnswer : issue.message;
   }
 
   /** Resolves a `message` node's options (static or function) and validates them. */
-  private async resolveOptions(run: TurnRun<TAuthUser>, node: MessageNode<TAuthUser>): Promise<OfferedOption[]> {
+  private async resolveOptions(run: TurnRun<TAuthUser>, node: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser>): Promise<OfferedOption[]> {
     const raw = typeof node.options === "function" ? await node.options(this.context(run)) : node.options;
-    return this.checkOptions(raw);
+    // A pick of several has no per-option route: every option continues at the node's own `next`.
+    return this.checkOptions(raw, node.multiple === true ? node.next : undefined);
   }
 
   /**
    * Validates runtime option lists: labels and values non-empty and unique (case-insensitive,
    * because answers come back as labels) and every target an existing node. A bad list is a bug
    * in the consumer's code, so it throws and the turn takes the generic-apology path.
+   * @param fixedNext Destination for every option, used by a `multiple` node whose options carry
+   *   none of their own.
    */
-  private checkOptions(options: GuidedOption[]): OfferedOption[] {
+  private checkOptions(options: Array<GuidedOption | MultiOption>, fixedNext?: string): OfferedOption[] {
     const labels = new Set<string>();
     const values = new Set<string>();
     return options.map((option) => {
       const label = option.label.trim().toLowerCase();
       const value = option.value.trim().toLowerCase();
       if (!label || !value || labels.has(label) || values.has(value)) throw new Error("invalid or duplicate guided option");
-      if (!Object.prototype.hasOwnProperty.call(this.flow.nodes, option.next)) throw new Error(`guided option points at unknown node "${option.next}"`);
+      const next = fixedNext ?? ("next" in option ? option.next : undefined);
+      if (next === undefined || !Object.prototype.hasOwnProperty.call(this.flow.nodes, next)) throw new Error(`guided option points at unknown node "${String(next)}"`);
       labels.add(label);
       values.add(value);
-      const offered: OfferedOption = { label: option.label, value: option.value, next: option.next };
+      const offered: OfferedOption = { label: option.label, value: option.value, next };
       if (option.description !== undefined) offered.description = option.description;
       if (option.phrases !== undefined) offered.phrases = option.phrases;
       if (option.set !== undefined) offered.set = option.set;

@@ -36,6 +36,25 @@ function isChatTurnRequest(value: unknown): value is ChatTurnRequest {
   if (!v.message || typeof v.message !== "object") return false;
   const message = v.message as Record<string, unknown>;
   if (typeof message.content !== "string" || (message.source !== "user" && message.source !== "programmatic")) return false;
+  // `replyTo`, when sent, must be `{ content: string }`; the turn pipeline then clips and
+  // moderates it like the user's own text.
+  if (message.replyTo !== undefined) {
+    const replyTo = message.replyTo as Record<string, unknown> | null;
+    if (!replyTo || typeof replyTo !== "object" || typeof replyTo.content !== "string") return false;
+  }
+  // `location`, when sent, must at least be an object. Its coordinates are NOT range-checked here:
+  // an answer with a bad place is refused with a reason by the answer check (and a stray bad one
+  // is ignored when the model's text is built), which is kinder than rejecting the whole request.
+  if (message.location !== undefined) {
+    const location = message.location as unknown;
+    if (!location || typeof location !== "object" || Array.isArray(location)) return false;
+  }
+  // `form`, when sent, must be a plain object too; its keys and values are checked by the answer
+  // check against the form that was asked, and ignored by `textWithForm` when malformed.
+  if (message.form !== undefined) {
+    const form = message.form as unknown;
+    if (!form || typeof form !== "object" || Array.isArray(form)) return false;
+  }
   if (v.attachments !== undefined && !isAttachmentMetadataArray(v.attachments)) return false;
   return true;
 }

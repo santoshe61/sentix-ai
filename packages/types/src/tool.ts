@@ -77,7 +77,7 @@ export interface ToolDefinition<
   timeoutMs?: number;
   /**
    * A tool that wants to hand the user a structured question (`text_input` / `options` /
-   * `attachment_request`) or a downloadable file (`download_artifact`) does so by including a
+   * `attachment_request` / `location_request` / `form`) or a downloadable file (`download_artifact`) does so by including a
    * `ui` property on its returned object — `{ ui: <UiBlock from @sentix-ai/protocol>, ...any
    * other fields the tool would normally return }`. The Execution/Security Gateway
    * (`ExecutionGateway.extractUiBlock`) recognizes that property, validates its shape, and the

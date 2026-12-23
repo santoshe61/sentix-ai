@@ -1,9 +1,47 @@
 import crypto from "node:crypto";
 import type { ChannelAdapter } from "@sentix-ai/types";
-import type { AttachmentMetadata, ChatStreamMessage, ChatTurnRequest, DownloadArtifactBlock, OptionsBlock, UiBlock } from "@sentix-ai/protocol";
+import { MAX_LOCATION_TEXT_LENGTH, isLocationAnswer } from "@sentix-ai/protocol";
+import type {
+  AttachmentMetadata,
+  AttachmentRequestBlock,
+  ChatStreamMessage,
+  ChatTurnRequest,
+  DownloadArtifactBlock,
+  FormAnswer,
+  FormBlock,
+  LinkButtonBlock,
+  LocationAnswer,
+  LocationRequestBlock,
+  OptionsBlock,
+  TextInputBlock,
+  UiBlock,
+} from "@sentix-ai/protocol";
 import { toolError } from "../errors/chat-error.js";
+import {
+  BODY_MAX,
+  GRAPH_API_VERSION,
+  ROW_DESCRIPTION_MAX,
+  ROW_TITLE_MAX,
+  URL_BUTTON_TEXT_MAX,
+  WHATSAPP_WORDS,
+  attachmentRequestText,
+  locationRequestText,
+  numberedOptionsText,
+  presentOptions,
+  textInputText,
+} from "./whatsapp-reply.js";
+import { formFallbackText, parseFlowResponse } from "./whatsapp-flow.js";
 
-const GRAPH_API_VERSION = "v20.0";
+/** Most characters Meta shows on a Flow's open button; longer is advised against. */
+const FLOW_CTA_MAX = 30;
+/** What the open button says when the form gives no `cta`. */
+const DEFAULT_FLOW_CTA = "Fill in the form";
+
+/** Cuts `text` to `max` characters, ending with an ellipsis when it was cut. Used only where
+ *  Meta enforces a cap on text that has no better home (a long question label, a description). */
+function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
 
 /** One already-extracted inbound message — the unit `WhatsAppChannelAdapter.ingest` turns into
  *  a `ChatTurnRequest`. Kept separate from the raw webhook payload because one webhook `POST`
@@ -23,7 +61,18 @@ export interface WhatsAppInboundMessage {
    *  we sent it, which is the option's `value`. Lets a guided flow match the tap exactly instead
    *  of guessing from the title. */
   selectionValue?: string;
-  media?: { id: string; mimeType: string; filename?: string };
+  /** A file the visitor sent. `type` is WhatsApp's own message type, which tells a sticker (never
+   *  accepted) from an image, and a voice note ("audio") from a document. */
+  media?: { id: string; mimeType: string; filename?: string; type: string };
+  /** The `wamid` of the message the visitor swipe-replied to, when they did. Only the id arrives
+   *  from Meta, never the quoted words, so the handler looks the words up in what it sent. */
+  replyToId?: string;
+  /** The place the visitor shared (a WhatsApp location message), already checked to be a valid
+   *  place. Personal data: it is passed on as `message.location` and never logged. */
+  location?: LocationAnswer;
+  /** The answers of a submitted WhatsApp Flow (an `nfm_reply`), by field name, already read into
+   *  the shape of a `FormAnswer`. Personal data, like `location`. */
+  form?: FormAnswer;
 }
 
 /**
@@ -43,7 +92,11 @@ export function extractInboundMessages(rawPayload: unknown): WhatsAppInboundMess
       const value = (change as Record<string, unknown>)?.value as Record<string, unknown> | undefined;
       for (const raw of asArray(value?.messages)) {
         const parsed = parseOneMessage(raw as Record<string, unknown>);
-        if (parsed) messages.push(parsed);
+        if (!parsed) continue;
+        // `context.id` is present when the visitor swipe-replied to an earlier message: it is the
+        // `wamid` of the quoted one. Read here once so every message type gets it the same way.
+        const contextId = ((raw as Record<string, unknown>).context as Record<string, unknown> | undefined)?.id;
+        messages.push(typeof contextId === "string" ? { ...parsed, replyToId: contextId } : parsed);
       }
     }
   }
@@ -86,7 +139,7 @@ function parseOneMessage(raw: Record<string, unknown>): WhatsAppInboundMessage |
       from,
       timestampSeconds,
       ...(caption !== undefined ? { text: caption } : {}),
-      media: { id, mimeType, filename },
+      media: { id, mimeType, filename, type },
     };
   }
 
@@ -96,6 +149,14 @@ function parseOneMessage(raw: Record<string, unknown>): WhatsAppInboundMessage |
   // id is kept as the selection value, the same pair the web widget sends when an option is tapped.
   if (type === "interactive") {
     const interactive = raw.interactive as Record<string, unknown> | undefined;
+
+    // A submitted WhatsApp Flow: `nfm_reply.response_json` holds the answers (a JSON string).
+    // Unreadable answers drop the message, like any other payload we cannot make sense of.
+    if (interactive?.type === "nfm_reply" || interactive?.nfm_reply !== undefined) {
+      const form = parseFlowResponse((interactive?.nfm_reply as Record<string, unknown> | undefined)?.response_json);
+      return form ? { waMessageId, from, timestampSeconds, form } : undefined;
+    }
+
     const reply = (interactive?.button_reply ?? interactive?.list_reply) as Record<string, unknown> | undefined;
     const id = reply?.id;
     const title = reply?.title;
@@ -103,8 +164,23 @@ function parseOneMessage(raw: Record<string, unknown>): WhatsAppInboundMessage |
     return { waMessageId, from, timestampSeconds, text: title, selectionValue: id };
   }
 
-  // Every other type (location, contacts, reactions, ...) is a real, documented Meta message type
-  // this pass doesn't translate — dropped rather than guessed at, same "don't invent a shape"
+  // A location the visitor shared, in answer to our location request or on their own. Meta sends
+  // the coordinates as numbers plus an optional venue `name` and `address`. Only a valid place is
+  // kept (a broken payload is dropped like any other message we cannot read), and the two text
+  // fields are cut to the protocol's cap rather than discarding a long address.
+  if (type === "location") {
+    const loc = raw.location as Record<string, unknown> | undefined;
+    const place: Record<string, unknown> = { latitude: loc?.latitude, longitude: loc?.longitude };
+    for (const key of ["name", "address"] as const) {
+      const value = loc?.[key];
+      if (typeof value === "string" && value !== "") place[key] = value.slice(0, MAX_LOCATION_TEXT_LENGTH);
+    }
+    if (!isLocationAnswer(place)) return undefined;
+    return { waMessageId, from, timestampSeconds, location: place };
+  }
+
+  // Every other type (contacts, reactions, ...) is a real, documented Meta message type this pass
+  // doesn't translate — dropped rather than guessed at, same "don't invent a shape"
   // stance as web-channel.ts's own minimal structural validation.
   return undefined;
 }
@@ -151,21 +227,51 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
     private readonly accessToken: string,
     private readonly phoneNumberId: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    /** Called with the id Meta gave to each message we send and its words, so the handler can
+     *  remember what a later swipe-reply quotes. Left out, nothing is remembered. */
+    private readonly onSent?: (sent: { id: string; text: string }) => Promise<void>,
   ) {}
 
   /** @param rawPayload - One `WhatsAppInboundMessage` (already split out of the webhook batch by
    *   `extractInboundMessages`), plus the `conversationId`/`token` its identity mapping resolved
    *   to — assembled by `hosting/whatsapp-adapter.ts` before calling this. */
   async ingest(rawPayload: unknown): Promise<ChatTurnRequest> {
-    const input = rawPayload as { message: WhatsAppInboundMessage; conversationId: string; token?: unknown; turnId: string; attachment?: AttachmentMetadata };
+    const input = rawPayload as {
+      message: WhatsAppInboundMessage;
+      conversationId: string;
+      token?: unknown;
+      turnId: string;
+      attachment?: AttachmentMetadata;
+      /** How `interpretReply` read the message against the waiting question. When absent the
+       *  message is taken at face value: its text, plus the value of a tapped button or row. */
+      reply?: { content: string; selection?: { value: string | string[] }; location?: LocationAnswer; form?: FormAnswer; answer: boolean };
+      /** The words of the message the visitor quoted (swipe-reply), looked up by the handler from
+       *  what it sent. Becomes `message.replyTo`; the visitor-supplied id alone is never sent on. */
+      replyToText?: string;
+    };
+    const reply = input.reply ?? {
+      content: input.message.text ?? "",
+      ...(input.message.selectionValue !== undefined ? { selection: { value: input.message.selectionValue } } : {}),
+      ...(input.message.location !== undefined ? { location: input.message.location } : {}),
+      ...(input.message.form !== undefined ? { form: input.message.form } : {}),
+      answer: false,
+    };
     return {
       conversationId: input.conversationId,
       turnId: input.turnId,
       message: {
-        content: input.message.text ?? "",
+        content: reply.content,
         source: "user",
-        // Only for a button or list tap, so typed text keeps the plain shape it always had.
-        ...(input.message.selectionValue !== undefined ? { selection: { value: input.message.selectionValue } } : {}),
+        // Only for a tap or a mapped reply, so typed text keeps the plain shape it always had.
+        ...(reply.selection !== undefined ? { selection: reply.selection } : {}),
+        // The shared place, as the structured field a server checks (never put in the text).
+        ...(reply.location !== undefined ? { location: reply.location } : {}),
+        // The answers of a submitted Flow, as the structured field a server checks.
+        ...(reply.form !== undefined ? { form: reply.form } : {}),
+        // Tells the server this message answers the question it asked, so its rules are checked.
+        ...(reply.answer ? { answer: true } : {}),
+        // What the visitor quoted, so the model can tell what "that one" refers to.
+        ...(input.replyToText ? { replyTo: { content: input.replyToText } } : {}),
       },
       token: input.token,
       attachments: input.attachment ? [input.attachment] : undefined,
@@ -200,9 +306,20 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
     }
   }
 
+  /**
+   * Sends one plain text message outside any turn (a refusal such as "I can't take files right
+   * now", or the acknowledgement of "cancel"), where there is no `ChatStreamMessage` to send.
+   *
+   * @param to - The recipient's phone number.
+   * @param body - The message text.
+   */
+  async sendPlainText(to: string, body: string): Promise<void> {
+    await this.sendText(to, body);
+  }
+
   private async sendText(to: string, body: string): Promise<void> {
     if (!body) return;
-    await this.callSendApi({ messaging_product: "whatsapp", to, type: "text", text: { body } });
+    await this.callSendApi({ messaging_product: "whatsapp", to, type: "text", text: { body } }, body);
   }
 
   /**
@@ -224,15 +341,38 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
         return;
       }
       case "text_input":
-        // No native structured-input surface — the label itself, sent as plain text, is the
-        // best available downgrade; the user's next plain-text reply is what a text_input
-        // answer becomes anyway once it reaches the model.
-        await this.sendText(to, (block as { label?: string }).label ?? "");
+        // No native input field: the question goes out as a plain message with a hint about the
+        // expected format and how to skip or cancel. The visitor's next message is the answer
+        // (the handler remembers the question and marks that reply as an answer).
+        await this.sendText(to, textInputText(block as TextInputBlock));
         return;
       case "attachment_request":
-        // WhatsApp users can already attach media to any message natively — nothing to prompt
-        // for beyond restating what's being asked.
-        await this.sendText(to, (block as { label?: string }).label ?? "Please send the file.");
+        // WhatsApp has no upload card: say what to send, then the next file message is the answer.
+        await this.sendText(to, attachmentRequestText(block as AttachmentRequestBlock));
+        return;
+      case "location_request": {
+        // Meta draws its own "Send location" button under the message; the visitor's tap opens
+        // their location picker and comes back as an inbound `location` message.
+        const body = locationRequestText(block as LocationRequestBlock);
+        await this.callSendApi({
+          messaging_product: "whatsapp",
+          to,
+          type: "interactive",
+          interactive: { type: "location_request_message", body: { text: clip(body, BODY_MAX) }, action: { name: "send_location" } },
+        }, body);
+        return;
+      }
+      case "form": {
+        // A form built in Meta's own builder can be sent as it is. One that only has `fields` needs
+        // a Flow published first, which the handler does (it has the store and the account id), so
+        // reaching this point with no `flowId` means no Flow could be made: ask in plain words.
+        const b = block as FormBlock;
+        if (b.flowId !== undefined) await this.sendFlow(to, { flowId: b.flowId, label: b.label, cta: b.cta });
+        else await this.sendText(to, formFallbackText(b));
+        return;
+      }
+      case "link_button":
+        await this.sendLink(to, block as LinkButtonBlock);
         return;
       default:
         // UnknownUiBlock / any future kind — same "safe fallback, never crash" stance the widget
@@ -241,46 +381,123 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
     }
   }
 
-  /** WhatsApp reply buttons cap at 3 options, each label at 20 characters; a list message goes
-   *  up to 10 rows with more room per label. Picks whichever fits without truncating anything —
-   *  falls back to a plain numbered-text list on the rare case neither native type fits (more
-   *  than 10 options), rather than silently dropping choices past the tenth. */
+  /**
+   * Sends a published Flow as Meta's interactive `flow` message: the form's label as the body and
+   * one button that opens the Flow. When the visitor submits it, the answers come back as an
+   * `nfm_reply` message (`parseFlowResponse`).
+   *
+   * @param to - The recipient's phone number.
+   * @param flow.flowId - Id of the published Flow.
+   * @param flow.label - The message body (what the form is for).
+   * @param flow.cta - The button text; defaults to "Fill in the form" and is cut to about 30 characters.
+   * @param flow.screen - Entry screen. Only given for a Flow this server generated (its first screen
+   *   is known); left out for a Flow built in Meta's builder, which opens at its own first screen.
+   */
+  async sendFlow(to: string, flow: { flowId: string; label: string; cta?: string; screen?: string }): Promise<void> {
+    await this.callSendApi({
+      messaging_product: "whatsapp",
+      to,
+      type: "interactive",
+      interactive: {
+        type: "flow",
+        body: { text: clip(flow.label, BODY_MAX) },
+        action: {
+          name: "flow",
+          parameters: {
+            flow_message_version: "3",
+            // Meta wants some identifier from us; nothing here reads it back (the sender's number
+            // already says whose answers these are), so a random one is enough.
+            flow_token: crypto.randomUUID(),
+            flow_id: flow.flowId,
+            flow_cta: clip(flow.cta ?? DEFAULT_FLOW_CTA, FLOW_CTA_MAX),
+            mode: "published",
+            flow_action: "navigate",
+            ...(flow.screen !== undefined ? { flow_action_payload: { screen: flow.screen } } : {}),
+          },
+        },
+      },
+    }, flow.label);
+  }
+
+  /**
+   * Sends an options question the way `presentOptions` decides: reply buttons (up to 3 short
+   * labels), a list (up to 10 rows, each with its description), or numbered text (a longer list,
+   * a long label, or a multiple-choice question, which WhatsApp has no control for). Nothing is
+   * cut off silently: when a label does not fit a native control the question goes out as text.
+   * The reply to the numbered text is read back by `interpretReply`.
+   */
   private async sendOptions(to: string, block: OptionsBlock): Promise<void> {
-    const options = block.options;
-    const fitsButtons = options.length <= 3 && options.every((o) => o.label.length <= 20);
-    if (fitsButtons) {
+    const presentation = presentOptions(block);
+    const body = { text: clip(block.label, BODY_MAX) };
+
+    if (presentation === "buttons") {
       await this.callSendApi({
         messaging_product: "whatsapp",
         to,
         type: "interactive",
         interactive: {
           type: "button",
-          body: { text: block.label },
-          action: { buttons: options.map((o) => ({ type: "reply", reply: { id: o.value, title: o.label } })) },
+          body,
+          action: { buttons: block.options.map((o) => ({ type: "reply", reply: { id: o.value, title: o.label } })) },
         },
-      });
+      }, block.label);
       return;
     }
 
-    if (options.length <= 10) {
+    if (presentation === "list") {
       await this.callSendApi({
         messaging_product: "whatsapp",
         to,
         type: "interactive",
         interactive: {
           type: "list",
-          body: { text: block.label },
+          body,
           action: {
-            button: "Choose",
-            sections: [{ title: block.label.slice(0, 24), rows: options.map((o) => ({ id: o.value, title: o.label.slice(0, 24) })) }],
+            button: WHATSAPP_WORDS.listButton,
+            sections: [
+              {
+                title: clip(block.label, ROW_TITLE_MAX),
+                rows: block.options.map((o) => ({
+                  id: o.value,
+                  title: o.label,
+                  // Optional second line; Meta caps it, so a long description is clipped, not dropped.
+                  ...(o.description ? { description: clip(o.description, ROW_DESCRIPTION_MAX) } : {}),
+                })),
+              },
+            ],
           },
         },
-      });
+      }, block.label);
       return;
     }
 
-    const numbered = options.map((o, i) => `${i + 1}. ${o.label}`).join("\n");
-    await this.sendText(to, `${block.label}\n${numbered}`);
+    await this.sendText(to, numberedOptionsText(block));
+  }
+
+  /**
+   * Sends a `link_button` as Meta's URL button (one tappable button that opens the link). Meta
+   * accepts only https links, and a button text is short, so a longer label becomes the message
+   * body with a generic "Open link" button. Anything that is not an https URL goes out as plain
+   * "label: url" text instead, which is better than silently dropping the link.
+   */
+  private async sendLink(to: string, block: LinkButtonBlock): Promise<void> {
+    if (!/^https:\/\//i.test(block.url)) {
+      await this.sendText(to, `${block.label}${WHATSAPP_WORDS.linkFallbackJoin}${block.url}`);
+      return;
+    }
+    await this.callSendApi({
+      messaging_product: "whatsapp",
+      to,
+      type: "interactive",
+      interactive: {
+        type: "cta_url",
+        body: { text: clip(block.label, BODY_MAX) },
+        action: {
+          name: "cta_url",
+          parameters: { display_text: block.label.length <= URL_BUTTON_TEXT_MAX ? block.label : "Open link", url: block.url },
+        },
+      },
+    }, block.label);
   }
 
   /** Meta's `document`/`image` message types accept a public `link` directly — no separate
@@ -295,10 +512,63 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
       to,
       type: isImage ? "image" : "document",
       [isImage ? "image" : "document"]: isImage ? { link: block.url } : { link: block.url, filename: block.filename },
-    });
+    }, block.filename);
   }
 
-  private async callSendApi(body: Record<string, unknown>): Promise<void> {
+  /**
+   * Shows WhatsApp's "typing…" bubble to the visitor while a reply is being prepared. Meta has no
+   * separate call for it: it rides on the "mark as read" request for the visitor's message, which
+   * also ticks that message (and any earlier ones) blue. The bubble goes away by itself when our
+   * next message is sent, or after about 25 seconds, whichever comes first.
+   *
+   * Best effort: this is a courtesy, so a failure (a bad token shows up on the real send anyway,
+   * an expired or unknown message id is error 131009) is swallowed and never blocks the turn.
+   *
+   * @param waMessageId - The `wamid` of the visitor's message, exactly as Meta delivered it.
+   */
+  async showTyping(waMessageId: string): Promise<void> {
+    try {
+      await this.postToMessages({
+        messaging_product: "whatsapp",
+        status: "read",
+        message_id: waMessageId,
+        typing_indicator: { type: "text" },
+      });
+    } catch {
+      // Intentionally ignored — see the doc comment.
+    }
+  }
+
+  /**
+   * Sends one message and, when `onSent` is set, reports the id Meta gave it together with the
+   * words of it. The visitor can later quote the message (swipe-reply), and that quote carries
+   * only this id, so the words must be kept on our side to know what was quoted.
+   *
+   * @param body - The Graph API `/messages` payload.
+   * @param words - The human-readable text of the message, kept for reply context.
+   */
+  private async callSendApi(body: Record<string, unknown>, words?: string): Promise<void> {
+    const sentId = await this.postToMessages(body);
+    if (this.onSent && sentId !== undefined && words) {
+      try {
+        await this.onSent({ id: sentId, text: words });
+      } catch {
+        // Remembering is best effort: the message is already delivered, and a reply that quotes it
+        // simply arrives without the quoted words.
+      }
+    }
+  }
+
+  /**
+   * One POST to the Graph API `/messages` endpoint, shared by real messages and the typing call.
+   *
+   * @param body - The JSON payload.
+   * @returns The id Meta assigned to a sent message (`messages[0].id`), or `undefined` when the
+   *   response carries none (a typing call answers `{ success: true }`, and a fake in a test may
+   *   answer anything).
+   * @throws A `whatsapp_send_failed` tool error when Meta answers with a non-2xx status.
+   */
+  private async postToMessages(body: Record<string, unknown>): Promise<string | undefined> {
     const response = await this.fetchImpl(`https://graph.facebook.com/${GRAPH_API_VERSION}/${this.phoneNumberId}/messages`, {
       method: "POST",
       headers: { Authorization: `Bearer ${this.accessToken}`, "Content-Type": "application/json" },
@@ -307,6 +577,15 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
       throw toolError("whatsapp_send_failed", `WhatsApp send API returned ${response.status}: ${detail}`);
+    }
+    // Read defensively: the id is only a convenience for reply context, so an unexpected body
+    // shape means "no id", never an error.
+    try {
+      const parsed = (await response.json()) as { messages?: Array<{ id?: unknown }> };
+      const id = parsed.messages?.[0]?.id;
+      return typeof id === "string" ? id : undefined;
+    } catch {
+      return undefined;
     }
   }
 }

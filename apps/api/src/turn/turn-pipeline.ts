@@ -23,6 +23,8 @@ import type {
 } from "@sentix-ai/types";
 import type { LanguageModel } from "ai";
 import { describeUiBlockForHistory } from "./ui-history.js";
+import { checkPendingAnswer, isQuestionBlock, rememberQuestion } from "./pending-question.js";
+import { textWithForm, textWithReplyContext } from "./reply-context.js";
 import { mapHistoryToModelMessages, runTurn } from "../agent-runtime/run-turn.js";
 import { buildProcessAttachmentTool } from "../agent-runtime/process-attachment-tool.js";
 import { buildRequestOriginalAttachmentTool } from "../agent-runtime/request-original-attachment-tool.js";
@@ -184,7 +186,7 @@ export async function runTurnPipeline<TAuthUser>(
     // check below already uses — a `programmatic` turn is developer/business-policy tier.
     if (request.message.source === "user") {
       const maxInputTokens = deps.guardrails.executionLimits?.maxUserInputTokens ?? DEFAULT_MAX_USER_INPUT_TOKENS;
-      if (estimateTokens(request.message.content) > maxInputTokens) {
+      if (estimateTokens(textWithReplyContext(request.message)) > maxInputTokens) {
         throw validationError(
           "input_too_long",
           `Message is too long (estimated over ${maxInputTokens} tokens).`,
@@ -229,6 +231,28 @@ export async function runTurnPipeline<TAuthUser>(
       }
     }
 
+    // An answer to a question card is checked against the rules of the card THIS server sent
+    // (remembered in the Store, never taken from the request), before moderation or the model cost
+    // anything. A failed answer is refused with the reason and the same question is shown again;
+    // the model is not called and nothing is stored in the history. A passing answer clears the
+    // pending question and the turn carries on as normal.
+    const pending = await checkPendingAnswer(deps.store, request);
+    if (pending) {
+      emitEvent({ type: "text", content: pending.issue.message });
+      emitEvent({ type: "ui", block: pending.question });
+      emitEvent({ type: "done", turnId: request.turnId });
+      deps.events.emit("turnDone", {
+        conversationId: request.conversationId,
+        turnId: request.turnId,
+        durationMs: Date.now() - turnStartedAt,
+        outcome: "success",
+        usage: usageTotal,
+        llmCallCount: 0,
+        toolCallCount: 0,
+      });
+      return;
+    }
+
     // One classifier closure reused for both the input check here and the per-text-segment
     // output check inside `emit` below — both go through the same deployment-configured model
     // (`moderateWithModel`'s own doc comment on "reuse the AI SDK itself"). Deliberately placed
@@ -256,7 +280,7 @@ export async function runTurnPipeline<TAuthUser>(
     // (`sendMessage(msg, true)`) originates from the host page's own JS, developer/business
     // policy tier per the design doc → "## Trust model", not end-user free text.
     if (request.message.source === "user") {
-      const inputCheck = await moderateContent(request.message.content, deps.guardrails.moderation?.categories, classify);
+      const inputCheck = await moderateContent(textWithReplyContext(request.message), deps.guardrails.moderation?.categories, classify);
       if (inputCheck.flagged) {
         throw moderationError(
           "input_moderation_blocked",
@@ -274,7 +298,9 @@ export async function runTurnPipeline<TAuthUser>(
       await seedMessageSequence(deps.store, request.conversationId, maxStoredSequence);
       await deps.storageAdaptor.saveMessage(request.conversationId, {
         role: "user",
-        content: request.message.content,
+        // A shared place or a submitted form is part of what the user said, so the stored history
+        // (and with it every later turn) keeps it, written the same way the model saw it this turn.
+        content: textWithForm(request.message),
         turnId: request.turnId,
         sequence: await deps.store.incr(`messageSequence:${request.conversationId}`, COUNTER_TTL_SECONDS),
       });
@@ -315,7 +341,9 @@ export async function runTurnPipeline<TAuthUser>(
       temperature: deps.temperature,
       systemPrompt,
       history: mapHistoryToModelMessages(history),
-      userMessage: request.message.content,
+      // A quoted message (WhatsApp swipe-reply) goes in front as one "In reply to: ..." line. The
+      // stored history above keeps only what the user typed.
+      userMessage: textWithReplyContext(request.message),
       availableTools,
       gateway: deps.gateway,
       toolTimeoutMs: deps.gatewayConfig.timeouts?.toolMs,
@@ -356,6 +384,8 @@ export async function runTurnPipeline<TAuthUser>(
         if (event.type === "ui") {
           // B5: remember what the visitor was shown. A question rendered as a form is not
           // assistant text, so without this the next turn holds the answer and not the question.
+          // Remember a question card so the visitor's answer can be checked against it next turn.
+          if (isQuestionBlock(event.block)) await rememberQuestion(deps.store, request.conversationId, event.block);
           const description = describeUiBlockForHistory(event.block);
           const signed = description ? await persistAssistantText(deps, request, description) : undefined;
           emitEvent(signed ? { ...event, signed } : event);

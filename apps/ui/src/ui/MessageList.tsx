@@ -13,7 +13,9 @@ interface MessageListProps {
   transcript: WidgetState["transcript"];
   agentIdentity: WidgetState["agentIdentity"];
   primaryColor: string;
-  onAnswerBlock: (itemId: string, value: unknown, displayText: string, files?: OptimizedAttachment[]) => void;
+  onAnswerBlock: (itemId: string, value: unknown, displayText: string, files?: OptimizedAttachment[]) => void | Promise<void>;
+  /** Lets the host's `FormEvent` listeners change the picked files before they are processed. */
+  onReviewFiles?: (itemId: string, files: File[]) => Promise<File[]>;
   /** `features.attachments`, forwarded from `Window.tsx` down to `MessageItem`'s
    *  `AttachmentCard` — see that component's doc comment. */
   attachments?: AttachmentsFeatureConfig;
@@ -27,7 +29,7 @@ interface MessageListProps {
  *  `design/phase1-wireframes/Main.dc.html`. Auto-scrolls to the newest item on every transcript
  *  change, the usual "stick to bottom" behavior — except that it never scrolls past the top of
  *  the newest bot message, so a long reply stays readable from its first line. */
-export function MessageList({ transcript, agentIdentity, primaryColor, onAnswerBlock, attachments, onRetry, strings }: MessageListProps) {
+export function MessageList({ transcript, agentIdentity, primaryColor, onAnswerBlock, onReviewFiles, attachments, onRetry, strings }: MessageListProps) {
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -64,7 +66,7 @@ export function MessageList({ transcript, agentIdentity, primaryColor, onAnswerB
         // effect above find the anchor by index. A plain block wrapper changes no layout: the
         // rows inside already fill the width.
         <div key={item.id} class="cb-item">
-          <MessageItem item={item} agentIdentity={agentIdentity} primaryColor={primaryColor} onAnswerBlock={onAnswerBlock} attachments={attachments} onRetry={onRetry} strings={strings} />
+          <MessageItem item={item} agentIdentity={agentIdentity} primaryColor={primaryColor} onAnswerBlock={onAnswerBlock} onReviewFiles={onReviewFiles} attachments={attachments} onRetry={onRetry} strings={strings} />
         </div>
       ))}
     </div>

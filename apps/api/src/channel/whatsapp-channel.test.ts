@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import type { ChatStreamMessage } from "@sentix-ai/protocol";
+import { MAX_LOCATION_TEXT_LENGTH, type ChatStreamMessage } from "@sentix-ai/protocol";
 import {
   WhatsAppChannelAdapter,
   downloadWhatsAppMedia,
@@ -58,7 +58,7 @@ describe("extractInboundMessages", () => {
     const result = extractInboundMessages(
       webhookPayload([{ id: "wamid.2", from: "1555", timestamp: "1001", type: "document", document: { id: "media1", mime_type: "application/pdf", filename: "invoice.pdf" } }]),
     );
-    assert.deepEqual(result, [{ waMessageId: "wamid.2", from: "1555", timestampSeconds: "1001", media: { id: "media1", mimeType: "application/pdf", filename: "invoice.pdf" } }]);
+    assert.deepEqual(result, [{ waMessageId: "wamid.2", from: "1555", timestampSeconds: "1001", media: { id: "media1", mimeType: "application/pdf", filename: "invoice.pdf", type: "document" } }]);
   });
 
   it("batches multiple messages across entries and changes", () => {
@@ -109,6 +109,50 @@ describe("extractInboundMessages", () => {
     );
     assert.equal(message.text, "my invoice");
     assert.equal(message.media?.id, "media1");
+  });
+
+  it("parses a shared location, keeping the optional venue name and address", () => {
+    const [message] = extractInboundMessages(
+      webhookPayload([{ id: "m1", from: "a", timestamp: "1", type: "location", location: { latitude: 12.97, longitude: 77.59, name: "Cafe Roma", address: "12 Main St" } }]),
+    );
+    assert.deepEqual(message, {
+      waMessageId: "m1",
+      from: "a",
+      timestampSeconds: "1",
+      location: { latitude: 12.97, longitude: 77.59, name: "Cafe Roma", address: "12 Main St" },
+    });
+  });
+
+  it("parses a bare location and cuts an over-long address instead of dropping it", () => {
+    const [bare] = extractInboundMessages(webhookPayload([{ id: "m1", from: "a", timestamp: "1", type: "location", location: { latitude: 1, longitude: 2 } }]));
+    assert.deepEqual(bare.location, { latitude: 1, longitude: 2 });
+    const [long] = extractInboundMessages(
+      webhookPayload([{ id: "m2", from: "a", timestamp: "1", type: "location", location: { latitude: 1, longitude: 2, address: "x".repeat(MAX_LOCATION_TEXT_LENGTH + 50) } }]),
+    );
+    assert.equal(long.location?.address?.length, MAX_LOCATION_TEXT_LENGTH);
+  });
+
+  it("parses a submitted Flow (nfm_reply) into form answers, without Meta's flow_token", () => {
+    const [message] = extractInboundMessages(
+      webhookPayload([
+        {
+          id: "m1", from: "a", timestamp: "1", type: "interactive",
+          interactive: { type: "nfm_reply", nfm_reply: { name: "flow", body: "Sent", response_json: JSON.stringify({ flow_token: "t", email: "me@example.com", days: ["mon"] }) } },
+        },
+      ]),
+    );
+    assert.deepEqual(message, { waMessageId: "m1", from: "a", timestampSeconds: "1", form: { email: "me@example.com", days: ["mon"] } });
+  });
+
+  it("drops a submitted Flow whose answers cannot be read", () => {
+    const broken = { id: "m1", from: "a", timestamp: "1", type: "interactive", interactive: { type: "nfm_reply", nfm_reply: { response_json: "{not json" } } };
+    assert.deepEqual(extractInboundMessages(webhookPayload([broken])), []);
+  });
+
+  it("drops a location with missing or out-of-range coordinates", () => {
+    assert.deepEqual(extractInboundMessages(webhookPayload([{ id: "m1", from: "a", timestamp: "1", type: "location", location: { latitude: 120, longitude: 2 } }])), []);
+    assert.deepEqual(extractInboundMessages(webhookPayload([{ id: "m1", from: "a", timestamp: "1", type: "location", location: { latitude: "1", longitude: 2 } }])), []);
+    assert.deepEqual(extractInboundMessages(webhookPayload([{ id: "m1", from: "a", timestamp: "1", type: "location" }])), []);
   });
 
   it("skips a message of an unrecognized type", () => {
@@ -185,6 +229,96 @@ describe("WhatsAppChannelAdapter.send", () => {
     assert.equal(body.type, "text");
     assert.match(body.text.body, /1\. Opt 0/);
     assert.match(body.text.body, /11\. Opt 10/);
+    assert.match(body.text.body, /Reply with a number\./);
+  });
+
+  it("sends each option's description as the second line of its list row, clipped to Meta's cap", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
+    const options = [
+      { label: "Basic", value: "b", description: "x".repeat(100) },
+      { label: "Pro", value: "p", description: "For teams" },
+      { label: "Plus", value: "pl" },
+      { label: "Max", value: "m" },
+    ];
+    await adapter.send(
+      { conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t", event: { type: "ui", block: { kind: "options", label: "Plan", options } } },
+      "155",
+    );
+    const rows = JSON.parse(calls[0].init?.body as string).interactive.action.sections[0].rows;
+    assert.equal(rows[0].description.length, 72);
+    assert.equal(rows[1].description, "For teams");
+    assert.equal("description" in rows[2], false);
+  });
+
+  it("sends a long label as numbered text instead of cutting it to 24 characters", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
+    const long = "Talk to someone about my invoice";
+    await adapter.send(
+      { conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t", event: { type: "ui", block: { kind: "options", label: "Help", options: [{ label: long, value: "a" }, { label: "Other", value: "b" }] } } },
+      "155",
+    );
+    const body = JSON.parse(calls[0].init?.body as string);
+    assert.equal(body.type, "text");
+    assert.match(body.text.body, new RegExp(`1\\. ${long}`));
+  });
+
+  it("sends a multiple-choice question as numbered text", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
+    await adapter.send(
+      { conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t", event: { type: "ui", block: { kind: "options", label: "Toppings", multiple: true, options: [{ label: "A", value: "a" }, { label: "B", value: "b" }] } } },
+      "155",
+    );
+    const body = JSON.parse(calls[0].init?.body as string);
+    assert.equal(body.type, "text");
+    assert.match(body.text.body, /Reply with the numbers/);
+  });
+
+  it("sends a text question with its format hint and the way out", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
+    await adapter.send(
+      { conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t", event: { type: "ui", block: { kind: "text_input", label: "Your email?", inputType: "email", required: false } } },
+      "155",
+    );
+    const text = JSON.parse(calls[0].init?.body as string).text.body as string;
+    assert.match(text, /Your email\?/);
+    assert.match(text, /an email address/);
+    assert.match(text, /reply skip/);
+  });
+
+  it("sends a file request saying what to send", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
+    await adapter.send(
+      { conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t", event: { type: "ui", block: { kind: "attachment_request", label: "Your invoice", accept: "pdf" } } },
+      "155",
+    );
+    assert.match(JSON.parse(calls[0].init?.body as string).text.body, /Send a PDF\./);
+  });
+
+  it("sends a link_button as a URL button, and as plain text when the link is not https", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
+    const send = (url: string, label = "Log in") =>
+      adapter.send(
+        { conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t", event: { type: "ui", block: { kind: "link_button", label, url } } },
+        "155",
+      );
+    await send("https://example.com/login");
+    const cta = JSON.parse(calls[0].init?.body as string);
+    assert.equal(cta.interactive.type, "cta_url");
+    assert.deepEqual(cta.interactive.action.parameters, { display_text: "Log in", url: "https://example.com/login" });
+
+    await send("https://example.com/login", "Log in to your account to continue");
+    assert.equal(JSON.parse(calls[1].init?.body as string).interactive.action.parameters.display_text, "Open link");
+
+    await send("/relative/path");
+    const text = JSON.parse(calls[2].init?.body as string);
+    assert.equal(text.type, "text");
+    assert.equal(text.text.body, "Log in: /relative/path");
   });
 
   it("sends a download_artifact image block as an image link message", async () => {
@@ -212,6 +346,68 @@ describe("WhatsAppChannelAdapter.send", () => {
     assert.equal(body.type, "document");
     assert.equal(body.document.link, "https://x.example/i.pdf");
     assert.equal(body.document.filename, "invoice.pdf");
+  });
+
+  it("sends a location_request as Meta's own location request message", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
+    const event: ChatStreamMessage = {
+      conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t",
+      event: { type: "ui", block: { kind: "location_request", label: "Where should we deliver?" } },
+    };
+    await adapter.send(event, "155");
+    assert.equal(calls.length, 1);
+    const body = JSON.parse(calls[0].init?.body as string);
+    assert.equal(body.type, "interactive");
+    assert.equal(body.interactive.type, "location_request_message");
+    assert.deepEqual(body.interactive.action, { name: "send_location" });
+    assert.match(body.interactive.body.text, /^Where should we deliver\?\nReply cancel to stop\.$/);
+  });
+
+  it("tells the visitor an optional location request can be skipped", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
+    const event: ChatStreamMessage = {
+      conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t",
+      event: { type: "ui", block: { kind: "location_request", label: "Share where you are", required: false } },
+    };
+    await adapter.send(event, "155");
+    assert.match(JSON.parse(calls[0].init?.body as string).interactive.body.text, /reply skip to skip/);
+  });
+
+  it("sends a form that has a flowId as Meta's interactive flow message", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
+    const event: ChatStreamMessage = {
+      conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t",
+      event: { type: "ui", block: { kind: "form", label: "Quick survey", flowId: "999", cta: "Start the survey, it only takes a minute" } },
+    };
+    await adapter.send(event, "155");
+    const body = JSON.parse(calls[0].init?.body as string);
+    assert.equal(body.type, "interactive");
+    assert.equal(body.interactive.type, "flow");
+    assert.equal(body.interactive.body.text, "Quick survey");
+    assert.equal(body.interactive.action.name, "flow");
+    const parameters = body.interactive.action.parameters;
+    assert.equal(parameters.flow_message_version, "3");
+    assert.equal(parameters.flow_id, "999");
+    assert.equal(parameters.mode, "published");
+    assert.equal(parameters.flow_action, "navigate");
+    assert.ok(parameters.flow_cta.length <= 30, "the button text is cut to Meta's advised length");
+    assert.ok(typeof parameters.flow_token === "string" && parameters.flow_token.length > 0);
+  });
+
+  it("sends a form with only fields as plain questions when no Flow was made for it", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
+    const event: ChatStreamMessage = {
+      conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t",
+      event: { type: "ui", block: { kind: "form", label: "Book", fields: [{ key: "n", kind: "text_input", label: "Your name" }] } },
+    };
+    await adapter.send(event, "155");
+    const body = JSON.parse(calls[0].init?.body as string);
+    assert.equal(body.type, "text");
+    assert.match(body.text.body, /^Book\n- Your name\n/);
   });
 
   it("sends an error event's message as plain text", async () => {
@@ -282,13 +478,154 @@ describe("WhatsAppChannelAdapter.ingest", () => {
     const adapter = new WhatsAppChannelAdapter("token", "phone-id");
     const attachment = { id: "media1", filename: "photo.jpg", mimeType: "image/jpeg", size: 100 };
     const request = await adapter.ingest({
-      message: { waMessageId: "w1", from: "155", timestampSeconds: "1", media: { id: "media1", mimeType: "image/jpeg" } },
+      message: { waMessageId: "w1", from: "155", timestampSeconds: "1", media: { id: "media1", mimeType: "image/jpeg", type: "image" } },
       conversationId: "conv-1",
       token: "155",
       turnId: "turn-1",
       attachment,
     });
     assert.deepEqual(request.attachments, [attachment]);
+  });
+
+  it("carries a shared place as message.location, apart from the text", async () => {
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id");
+    const place = { latitude: 12.97, longitude: 77.59, name: "Cafe Roma" };
+    const request = await adapter.ingest({
+      message: { waMessageId: "w1", from: "155", timestampSeconds: "1", location: place },
+      conversationId: "conv-1",
+      token: "155",
+      turnId: "turn-1",
+      reply: { content: "", location: place, answer: true },
+    });
+    assert.deepEqual(request.message, { content: "", source: "user", location: place, answer: true });
+    // Even with no interpreted reply the place still travels.
+    const plain = await adapter.ingest({
+      message: { waMessageId: "w2", from: "155", timestampSeconds: "1", location: place },
+      conversationId: "conv-1",
+      token: "155",
+      turnId: "turn-2",
+    });
+    assert.deepEqual(plain.message, { content: "", source: "user", location: place });
+  });
+
+  it("carries submitted form answers as message.form, apart from the text", async () => {
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id");
+    const form = { email: "me@example.com", days: ["mon"] };
+    const request = await adapter.ingest({
+      message: { waMessageId: "w1", from: "155", timestampSeconds: "1", form },
+      conversationId: "conv-1",
+      token: "155",
+      turnId: "turn-1",
+      reply: { content: "", form, answer: true },
+    });
+    assert.deepEqual(request.message, { content: "", source: "user", form, answer: true });
+    const plain = await adapter.ingest({
+      message: { waMessageId: "w2", from: "155", timestampSeconds: "1", form },
+      conversationId: "conv-1",
+      token: "155",
+      turnId: "turn-2",
+    });
+    assert.deepEqual(plain.message, { content: "", source: "user", form });
+  });
+
+  it("marks the message as an answer, and carries the mapped selection, when the reply says so", async () => {
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id");
+    const request = await adapter.ingest({
+      message: { waMessageId: "w1", from: "155", timestampSeconds: "1", text: "1, 3" },
+      conversationId: "conv-1",
+      token: "155",
+      turnId: "turn-1",
+      reply: { content: "1, 3", selection: { value: ["a", "c"] }, answer: true },
+    });
+    assert.deepEqual(request.message, { content: "1, 3", source: "user", selection: { value: ["a", "c"] }, answer: true });
+  });
+});
+
+describe("WhatsAppChannelAdapter — typing indicator and reply context", () => {
+  it("shows typing through Meta's mark-as-read call with a typing_indicator", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    await new WhatsAppChannelAdapter("token", "phone-id", fetchImpl).showTyping("wamid.in.1");
+
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /\/phone-id\/messages$/);
+    assert.deepEqual(JSON.parse(calls[0].init?.body as string), {
+      messaging_product: "whatsapp",
+      status: "read",
+      message_id: "wamid.in.1",
+      typing_indicator: { type: "text" },
+    });
+  });
+
+  it("swallows a failed typing call (Meta error or no network)", async () => {
+    const refused = (async () => new Response('{"error":{"code":131009}}', { status: 400 })) as typeof fetch;
+    const offline = (async () => {
+      throw new Error("network down");
+    }) as typeof fetch;
+    await new WhatsAppChannelAdapter("token", "phone-id", refused).showTyping("wamid.in.1");
+    await new WhatsAppChannelAdapter("token", "phone-id", offline).showTyping("wamid.in.1");
+  });
+
+  it("reads the id of the message a visitor swipe-replied to, for any message type", () => {
+    const [text, tap] = extractInboundMessages(
+      webhookPayload([
+        { id: "m1", from: "a", timestamp: "1", type: "text", text: { body: "yes" }, context: { from: "p", id: "wamid.out.7" } },
+        { id: "m2", from: "a", timestamp: "1", type: "interactive", interactive: { button_reply: { id: "x", title: "X" } }, context: { id: "wamid.out.8" } },
+      ]),
+    );
+    assert.equal(text.replyToId, "wamid.out.7");
+    assert.equal(tap.replyToId, "wamid.out.8");
+  });
+
+  it("has no replyToId when the message quotes nothing, or the context carries no id", () => {
+    const [plain, forwarded] = extractInboundMessages(
+      webhookPayload([
+        { id: "m1", from: "a", timestamp: "1", type: "text", text: { body: "hi" } },
+        { id: "m2", from: "a", timestamp: "1", type: "text", text: { body: "hi" }, context: { forwarded: true } },
+      ]),
+    );
+    assert.equal(plain.replyToId, undefined);
+    assert.equal(forwarded.replyToId, undefined);
+  });
+
+  it("reports the id Meta gives each sent message, with its words", async () => {
+    const reported: Array<{ id: string; text: string }> = [];
+    const fetchImpl = (async () => new Response('{"messages":[{"id":"wamid.out.1"}]}', { status: 200 })) as typeof fetch;
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl, async (sent) => {
+      reported.push(sent);
+    });
+    await adapter.send(textEvent("Your order ships Tuesday."), "155");
+    await adapter.send(
+      { conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t", event: { type: "ui", block: { kind: "options", label: "Pick one", options: [{ label: "A", value: "a" }] } } },
+      "155",
+    );
+    assert.deepEqual(reported, [
+      { id: "wamid.out.1", text: "Your order ships Tuesday." },
+      { id: "wamid.out.1", text: "Pick one" },
+    ]);
+  });
+
+  it("still delivers when the response has no id or the report callback throws", async () => {
+    const noId = fakeFetch();
+    await new WhatsAppChannelAdapter("token", "phone-id", noId.fetchImpl, async () => {
+      throw new Error("must not be reached without an id");
+    }).send(textEvent("hello"), "155");
+    assert.equal(noId.calls.length, 1);
+
+    const fetchImpl = (async () => new Response('{"messages":[{"id":"wamid.out.1"}]}', { status: 200 })) as typeof fetch;
+    await new WhatsAppChannelAdapter("token", "phone-id", fetchImpl, async () => {
+      throw new Error("store is down");
+    }).send(textEvent("hello"), "155");
+  });
+
+  it("sends the quoted words as message.replyTo", async () => {
+    const request = await new WhatsAppChannelAdapter("token", "phone-id").ingest({
+      message: { waMessageId: "w1", from: "155", timestampSeconds: "1", text: "yes" },
+      conversationId: "conv-1",
+      token: "155",
+      turnId: "turn-1",
+      replyToText: "Shall I book Tuesday?",
+    });
+    assert.deepEqual(request.message, { content: "yes", source: "user", replyTo: { content: "Shall I book Tuesday?" } });
   });
 });
 

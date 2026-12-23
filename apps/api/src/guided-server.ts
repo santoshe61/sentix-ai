@@ -1,9 +1,10 @@
 import type { RequestListener } from "node:http";
-import { estimateTokens, type ChatEvent, type HandshakeInfo, type ChatTurnRequest, type ChatStreamMessage } from "@sentix-ai/protocol";
+import { estimateTokens, isLocationAnswer, type ChatEvent, type HandshakeInfo, type ChatTurnRequest, type ChatStreamMessage } from "@sentix-ai/protocol";
 import type { AttachmentInput, ChatbotServer, GuidedFile, GuidedServerConfig, Store } from "@sentix-ai/types";
 import { TieredStore } from "./store/tiered-store.js";
 import { ServerEventBus } from "./server-event-bus.js";
 import { createMountedHandler, DEFAULT_MAX_MULTIPART_BODY_BYTES } from "./hosting/mounted-adapter.js";
+import { createWhatsAppHandler, WHATSAPP_WEBHOOK_PATH } from "./hosting/whatsapp-adapter.js";
 import { createCancelAuthorizer, handleResumeRequest, wrapEmitWithResumeRecording } from "./turn/resume.js";
 import { authorizeRating, handleRating } from "./rating/rating.js";
 import { verifyAttachments } from "./guardrails/attachment-security.js";
@@ -40,6 +41,7 @@ export type {
   IntentCandidate,
   IntentMatch,
   IntentMatcher,
+  LocateNode,
   MessageNode,
 } from "@sentix-ai/types";
 
@@ -50,6 +52,22 @@ export const GUIDED_MAX_INPUT_TOKENS = 500;
 const MAX_FILES_PER_TURN = 20;
 /** Longest accepted `selection.value`; real values are short ids. */
 const MAX_SELECTION_LENGTH = 200;
+/** Most values accepted in one multi-select `selection.value` array. */
+const MAX_SELECTION_COUNT = 100;
+
+/**
+ * Whether a request's `selection.value` has the shape the protocol allows: one short string, or an
+ * array of short strings (a multi-select answer) of bounded size. Whether the values are actually
+ * on offer is the engine's job, not this check's.
+ */
+function isValidSelectionValue(value: unknown): value is string | string[] {
+  if (typeof value === "string") return value.length <= MAX_SELECTION_LENGTH;
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_SELECTION_COUNT &&
+    value.every((v) => typeof v === "string" && v.length <= MAX_SELECTION_LENGTH)
+  );
+}
 /** Default idle lifetime of a conversation's saved state. */
 const DEFAULT_CONVERSATION_TTL_SECONDS = 1800;
 
@@ -185,7 +203,7 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
         throw validationError("input_too_long", "That message is too long. Please shorten it.");
       }
       const selection = message.selection;
-      if (selection !== undefined && (typeof selection !== "object" || selection === null || typeof selection.value !== "string" || selection.value.length > MAX_SELECTION_LENGTH)) {
+      if (selection !== undefined && (typeof selection !== "object" || selection === null || !isValidSelectionValue(selection.value))) {
         throw validationError("invalid_selection", "The selected option was not understood.");
       }
 
@@ -200,6 +218,9 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
           turnId: request.turnId,
           text: message.content,
           selectionValue: selection?.value,
+          // Only a well-formed place is handed on; anything else counts as "no location shared",
+          // which a `locate` node then refuses with its normal "ask again".
+          ...(isLocationAnswer(message.location) ? { location: message.location } : {}),
           authUser,
           locale: request.locale,
           files,
@@ -268,7 +289,20 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
     abortOnDisconnect: true,
   });
 
-  return { handler, on: events.on.bind(events), off: events.off.bind(events) };
+  // The WhatsApp webhook is its own listener on its own fixed path, dispatched by path exactly as
+  // `createChatbotServer` does. It runs the same `runTurn` as the web handler, so a flow behaves
+  // the same on both. "cancel" is sent to the engine as "menu", its own way out of a question.
+  const whatsappHandler = config.whatsapp
+    ? createWhatsAppHandler({ whatsapp: config.whatsapp, store, events, runTurn, cancelText: "menu" })
+    : undefined;
+  const combined: RequestListener = whatsappHandler
+    ? (req, res) => {
+        const pathname = new URL(req.url ?? "/", "http://internal").pathname;
+        (pathname === WHATSAPP_WEBHOOK_PATH ? whatsappHandler : handler)(req, res);
+      }
+    : handler;
+
+  return { handler: combined, on: events.on.bind(events), off: events.off.bind(events) };
 }
 
 /**
@@ -290,6 +324,13 @@ function warnAboutConfig<TAuthUser>(config: GuidedServerConfig<TAuthUser>): void
       "[chatbot] Some guided nodes set requiresAuth but no verifyAuth is configured, so every visitor " +
         "is anonymous and those nodes will always show the login prompt.",
     );
+  }
+  // The same two checks `createChatbotServer` makes (`config/validate.ts` cannot be imported here).
+  if (config.whatsapp && !config.whatsapp.appSecret) {
+    console.error("[chatbot] whatsapp is configured but whatsapp.appSecret is missing: webhook signature verification cannot work without it.");
+  }
+  if (config.whatsapp && !config.whatsapp.verifyToken) {
+    console.error("[chatbot] whatsapp is configured but whatsapp.verifyToken is missing: Meta's webhook subscription check will always fail.");
   }
   if (!config.security?.allowedOrigins && process.env.NODE_ENV === "production") {
     console.error(

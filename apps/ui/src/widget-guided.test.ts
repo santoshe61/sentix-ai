@@ -70,11 +70,11 @@ function showOptions(widget: ChatbotWidgetImpl, transport: FakeTransport, multip
 }
 
 describe("ChatbotWidgetImpl — selection on option tap", () => {
-  it("sends the tapped option's value as message.selection while the label stays the content", () => {
+  it("sends the tapped option's value as message.selection while the label stays the content", async () => {
     const { widget, transport } = makeWidget();
     const blockId = showOptions(widget, transport);
 
-    widget.answerUiBlock(blockId, "billing", "Billing");
+    await widget.answerUiBlock(blockId, "billing", "Billing");
 
     const request = transport.calls[transport.calls.length - 1];
     assert.equal(request.message.content, "Billing");
@@ -87,14 +87,172 @@ describe("ChatbotWidgetImpl — selection on option tap", () => {
     assert.equal("selection" in transport.calls[0].message, false);
   });
 
-  it("sends no selection for a multi-select answer, which has no single value", () => {
+  it("sends a multi-select answer as an array in message.selection.value", async () => {
     const { widget, transport } = makeWidget();
     const blockId = showOptions(widget, transport, true);
 
-    widget.answerUiBlock(blockId, ["billing", "support"], "Billing, Support");
+    await widget.answerUiBlock(blockId, ["billing", "support"], "Billing, Support");
 
     const request = transport.calls[transport.calls.length - 1];
-    assert.equal("selection" in request.message, false);
+    assert.equal(request.message.content, "Billing, Support");
+    assert.deepEqual(request.message.selection, { value: ["billing", "support"] });
+  });
+
+  it("marks a card answer with message.answer, so an LLM server checks it against the question it sent", async () => {
+    const { widget, transport } = makeWidget();
+    const blockId = showOptions(widget, transport);
+
+    await widget.answerUiBlock(blockId, "billing", "Billing");
+
+    assert.equal(transport.calls[transport.calls.length - 1].message.answer, true);
+  });
+
+  it("does not mark typed text as an answer", async () => {
+    const { widget, transport } = makeWidget();
+    widget.submitUserText("hello");
+
+    assert.equal("answer" in transport.calls[0].message, false);
+  });
+});
+
+describe("ChatbotWidgetImpl — FormEvent answered runs first and may change the answer", () => {
+  it("reports the raw answer before anything is sent or locked, and sends what a listener changed", async () => {
+    const { widget, transport } = makeWidget();
+    const blockId = showOptions(widget, transport);
+    const callsBefore = transport.calls.length;
+    let lockedWhileListening: boolean | undefined;
+    let sentWhileListening = -1;
+
+    widget.on("FormEvent", (event) => {
+      if (event.stage !== "answered") return;
+      const item = widget.store.getState().transcript.find((i) => i.id === blockId);
+      lockedWhileListening = item?.kind === "ui_block" ? item.locked : undefined;
+      sentWhileListening = transport.calls.length - callsBefore;
+      assert.equal(event.value, "billing");
+      event.value = "support";
+    });
+    await widget.answerUiBlock(blockId, "billing", "Billing");
+
+    // The listener ran before the card was locked and before the turn was sent.
+    assert.equal(lockedWhileListening, false);
+    assert.equal(sentWhileListening, 0);
+    const request = transport.calls[transport.calls.length - 1];
+    assert.equal(request.message.content, "Support");
+    assert.deepEqual(request.message.selection, { value: "support" });
+  });
+
+  it("waits for an async listener, in registration order", async () => {
+    const { widget, transport } = makeWidget();
+    const blockId = showOptions(widget, transport);
+    const order: string[] = [];
+
+    widget.on("FormEvent", async (event) => {
+      if (event.stage !== "answered") return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      order.push("first");
+      event.value = "support";
+    });
+    widget.on("FormEvent", (event) => {
+      if (event.stage !== "answered") return;
+      order.push(`second saw ${String(event.value)}`);
+    });
+    await widget.answerUiBlock(blockId, "billing", "Billing");
+
+    assert.deepEqual(order, ["first", "second saw support"]);
+  });
+
+  it("drops a change that fails the question's rules and sends the user's own answer", async () => {
+    const { widget, transport } = makeWidget();
+    const blockId = showOptions(widget, transport);
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      widget.on("FormEvent", (event) => {
+        if (event.stage === "answered") event.value = "not-an-offered-option";
+      });
+      await widget.answerUiBlock(blockId, "billing", "Billing");
+    } finally {
+      console.warn = warn;
+    }
+    assert.deepEqual(transport.calls[transport.calls.length - 1].message.selection, { value: "billing" });
+  });
+
+  it("skips a listener that throws and still sends the answer", async () => {
+    const { widget, transport } = makeWidget();
+    const blockId = showOptions(widget, transport);
+    const error = console.error;
+    console.error = () => {};
+    try {
+      widget.on("FormEvent", () => {
+        throw new Error("host bug");
+      });
+      await widget.answerUiBlock(blockId, "billing", "Billing");
+    } finally {
+      console.error = error;
+    }
+    assert.deepEqual(transport.calls[transport.calls.length - 1].message.selection, { value: "billing" });
+  });
+
+  it("answers a block once even when Submit is pressed twice while a listener is still running", async () => {
+    const { widget, transport } = makeWidget();
+    const blockId = showOptions(widget, transport);
+    const callsBefore = transport.calls.length;
+    widget.on("FormEvent", async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+
+    await Promise.all([widget.answerUiBlock(blockId, "billing", "Billing"), widget.answerUiBlock(blockId, "billing", "Billing")]);
+
+    assert.equal(transport.calls.length - callsBefore, 1);
+  });
+});
+
+describe("ChatbotWidgetImpl — reviewFiles", () => {
+  /** Puts an `attachment_request` in the transcript and returns its item id. */
+  function showUpload(widget: ChatbotWidgetImpl, transport: FakeTransport, validations?: { max?: number; maxSizeMB?: number }): string {
+    widget.submitUserText("hi");
+    const turnId = transport.calls[transport.calls.length - 1].turnId;
+    transport.emit(turnId, { type: "ui", block: { kind: "attachment_request", label: "Photos", accept: "image", multiple: true, validations } });
+    transport.emit(turnId, { type: "done", turnId });
+    const block = widget.store.getState().transcript.find((i) => i.kind === "ui_block");
+    assert.ok(block);
+    return block.id;
+  }
+  const file = (name: string, size = 10) => new File([new Uint8Array(size)], name, { type: "image/png" });
+
+  it("reports the raw files as a 'file' answer and returns a listener's replacement", async () => {
+    const { widget, transport } = makeWidget();
+    const blockId = showUpload(widget, transport);
+    const picked = [file("a.png"), file("b.png")];
+    let seen: unknown;
+
+    widget.on("FormEvent", (event) => {
+      if (event.stage !== "answered") return;
+      seen = { type: event.type, query: event.query, value: event.value, same: event.files === picked };
+      event.files = [file("joined.png")];
+    });
+    const result = await widget.reviewFiles(blockId, picked);
+
+    assert.deepEqual(seen, { type: "file", query: "Photos", value: ["a.png", "b.png"], same: true });
+    assert.deepEqual(result.map((f) => f.name), ["joined.png"]);
+  });
+
+  it("returns the user's own files when there is no listener or the replacement breaks a rule", async () => {
+    const { widget, transport } = makeWidget();
+    const blockId = showUpload(widget, transport, { max: 1 });
+    const picked = [file("a.png")];
+    assert.equal(await widget.reviewFiles(blockId, picked), picked);
+
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      widget.on("FormEvent", (event) => {
+        if (event.stage === "answered") event.files = [file("x.png"), file("y.png")]; // over max: 1
+      });
+      assert.equal(await widget.reviewFiles(blockId, picked), picked);
+    } finally {
+      console.warn = warn;
+    }
   });
 });
 
@@ -336,10 +494,10 @@ describe("ChatbotWidgetImpl — retry on a retryable error", () => {
     assert.ok(stale && stale.kind === "error" && !stale.retryable);
   });
 
-  it("retries a tapped option with its selection value", () => {
+  it("retries a tapped option with its selection value", async () => {
     const { widget, transport } = makeWidget();
     const blockId = showOptions(widget, transport);
-    widget.answerUiBlock(blockId, "billing", "Billing");
+    await widget.answerUiBlock(blockId, "billing", "Billing");
     const tapped = transport.calls[transport.calls.length - 1];
     transport.emit(tapped.turnId, { type: "error", error: { category: "other", code: "busy", message: "Busy.", retryable: true } });
     transport.emit(tapped.turnId, { type: "done", turnId: tapped.turnId });

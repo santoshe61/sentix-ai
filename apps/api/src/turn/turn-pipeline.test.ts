@@ -1357,3 +1357,252 @@ describe("runTurnPipeline — the model remembers what it asked (B5)", () => {
     assert.ok(saved.some((m) => m.role === "assistant" && m.content.includes("What is your pincode?")));
   });
 });
+
+describe("runTurnPipeline — an answer is checked against the question the server sent", () => {
+  const inputSchema = z.object({ topic: z.string() });
+  const usage = {
+    inputTokens: { total: 10, noCache: 10, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 2, text: 2, reasoning: undefined },
+  };
+
+  /** Turn one: the model calls `askPincode`, then speaks. Turn two (only if reached): says "Thanks." */
+  function scriptedModel(): MockLanguageModelV4 {
+    const speak = (text: string) => ({
+      stream: convertArrayToReadableStream([
+        { type: "stream-start" as const, warnings: [] },
+        { type: "text-start" as const, id: "t" },
+        { type: "text-delta" as const, id: "t", delta: text },
+        { type: "text-end" as const, id: "t" },
+        { type: "finish" as const, finishReason: { unified: "stop" as const, raw: undefined }, usage },
+      ]),
+    });
+    return new MockLanguageModelV4({
+      doStream: [
+        {
+          stream: convertArrayToReadableStream([
+            { type: "stream-start" as const, warnings: [] },
+            { type: "tool-call" as const, toolCallId: "c1", toolName: "askPincode", input: JSON.stringify({ topic: "delivery" }) },
+            { type: "finish" as const, finishReason: { unified: "tool-calls" as const, raw: undefined }, usage },
+          ]),
+        },
+        speak("One moment."),
+        speak("Thanks."),
+      ],
+    });
+  }
+
+  const askTool: ToolDefinition<typeof inputSchema> = {
+    name: "askPincode",
+    description: "Asks the visitor for their pincode.",
+    inputSchema,
+    async execute() {
+      return { ui: { kind: "text_input", label: "Pincode?", validations: { pattern: "[0-9]{6}" } } };
+    },
+  };
+
+  function makeDeps(model: MockLanguageModelV4, tool: ToolDefinition<typeof inputSchema> = askTool): TurnPipelineDeps<unknown> {
+    const store = new MemoryStore();
+    const events = new ServerEventBus();
+    return fakeDeps({
+      store,
+      events,
+      tools: [tool],
+      guardrails: { moderation: { categories: OFF_MODERATION } },
+      gateway: new DefaultExecutionGateway({}, store, events),
+      systemPrompt: "x",
+      model,
+    });
+  }
+
+  async function run(
+    deps: TurnPipelineDeps<unknown>,
+    turnId: string,
+    content: string,
+    answer?: boolean,
+    extra: { location?: unknown; form?: unknown } = {},
+  ): Promise<ChatStreamMessage[]> {
+    const sent: ChatStreamMessage[] = [];
+    await runTurnPipeline(
+      deps,
+      fakeRequest({ turnId, message: { content, source: "user", ...(answer ? { answer: true } : {}), ...extra } as ChatTurnRequest["message"] }),
+      (m) => sent.push(m),
+      new AbortController().signal,
+    );
+    return sent;
+  }
+
+  it("refuses an answer that breaks the card's rule: reason and card again, and the model is not called", async () => {
+    const model = scriptedModel();
+    const deps = makeDeps(model);
+    await run(deps, "turn-1", "ask me");
+    const callsAfterQuestion = model.doStreamCalls.length;
+
+    const sent = await run(deps, "turn-2", "12ab", true);
+    const kinds = sent.map((m) => m.event.type);
+    assert.deepEqual(kinds, ["text", "ui", "done"]);
+    assert.equal(model.doStreamCalls.length, callsAfterQuestion, "the model must not run for a refused answer");
+    const card = sent[1].event;
+    assert.ok(card.type === "ui" && card.block.kind === "text_input");
+
+    // Still pending: a later valid answer goes through to the model and clears the question.
+    const ok = await run(deps, "turn-3", "560001", true);
+    assert.ok(ok.some((m) => m.event.type === "text" && m.event.content === "Thanks."));
+    assert.ok(model.doStreamCalls.length > callsAfterQuestion);
+  });
+
+  it("does not hold back a plain typed message or a turn with no pending question", async () => {
+    const model = scriptedModel();
+    const deps = makeDeps(model);
+    await run(deps, "turn-1", "ask me");
+    // Typed text is not marked as an answer, so it is never checked.
+    const typed = await run(deps, "turn-2", "never mind", false);
+    // Turn one used the scripted tool call and "One moment."; this turn reaching the model gets "Thanks.".
+    assert.ok(typed.some((m) => m.event.type === "text" && m.event.content === "Thanks."));
+
+    // An answer flagged for a conversation with nothing pending (expired, or forged) just proceeds.
+    const fresh = makeDeps(scriptedModel());
+    const forged = await run(fresh, "turn-1", "whatever", true);
+    assert.ok(forged.some((m) => m.event.type === "ui"));
+  });
+
+  describe("a location request", () => {
+    const askLocationTool: ToolDefinition<typeof inputSchema> = {
+      name: "askPincode",
+      description: "Asks the visitor to share their location.",
+      inputSchema,
+      async execute() {
+        return { ui: { kind: "location_request", label: "Where are you?" } };
+      },
+    };
+
+    it("refuses an answer with no place or an impossible one, with the card again and no model call", async () => {
+      const model = scriptedModel();
+      const deps = makeDeps(model, askLocationTool);
+      const asked = await run(deps, "turn-1", "ask me");
+      assert.ok(asked.some((m) => m.event.type === "ui" && m.event.block.kind === "location_request"));
+      const callsAfterQuestion = model.doStreamCalls.length;
+
+      for (const location of [undefined, { latitude: 200, longitude: 0 }]) {
+        const sent = await run(deps, "turn-2", "", true, { location });
+        assert.deepEqual(sent.map((m) => m.event.type), ["text", "ui", "done"]);
+        assert.equal(model.doStreamCalls.length, callsAfterQuestion, "the model must not run for a refused answer");
+      }
+    });
+
+    it("lets a valid place through and writes it into the model's text and the stored history", async () => {
+      const model = scriptedModel();
+      const deps = makeDeps(model, askLocationTool);
+      const saved: Array<{ role: string; content: string }> = [];
+      deps.storageAdaptor = {
+        async saveMessage(_id, message) {
+          saved.push({ role: message.role, content: message.content });
+        },
+        async loadConversation() {
+          return null;
+        },
+        async saveFeedback() {},
+        async deleteConversation() {},
+      };
+      await run(deps, "turn-1", "ask me");
+      const callsAfterQuestion = model.doStreamCalls.length;
+
+      const sent = await run(deps, "turn-2", "", true, { location: { latitude: 12.97, longitude: 77.59, name: "Cafe Roma" } });
+      assert.ok(sent.some((m) => m.event.type === "text" && m.event.content === "Thanks."));
+      assert.ok(model.doStreamCalls.length > callsAfterQuestion);
+      // The last user message the model was given carries the place, built from the structured field.
+      const prompt = JSON.stringify(model.doStreamCalls[model.doStreamCalls.length - 1].prompt);
+      assert.match(prompt, /Shared location: 12\.97, 77\.59 \(Cafe Roma\)/);
+      assert.ok(saved.some((m) => m.role === "user" && m.content === "Shared location: 12.97, 77.59 (Cafe Roma)"));
+    });
+
+    it("does not put the coordinates into any server event", async () => {
+      const model = scriptedModel();
+      const deps = makeDeps(model, askLocationTool);
+      const emitted: string[] = [];
+      for (const name of ["turnDone", "llmCall", "toolCall", "audit"] as const) {
+        deps.events.on(name, (payload) => emitted.push(JSON.stringify(payload)));
+      }
+      await run(deps, "turn-1", "ask me");
+      await run(deps, "turn-2", "", true, { location: { latitude: 12.97, longitude: 77.59 } });
+      assert.equal(emitted.some((e) => e.includes("12.97") || e.includes("77.59")), false);
+    });
+  });
+
+  describe("a form", () => {
+    const askFormTool: ToolDefinition<typeof inputSchema> = {
+      // The scripted model always calls the tool named "askPincode", whatever it asks.
+      name: "askPincode",
+      description: "Asks the visitor to fill in a booking form.",
+      inputSchema,
+      async execute() {
+        return {
+          ui: {
+            kind: "form",
+            label: "Book a visit",
+            fields: [
+              { key: "email", kind: "text_input", label: "Email", inputType: "email" },
+              { key: "plan", kind: "options", label: "Plan", options: [{ label: "Basic", value: "basic" }, { label: "Pro", value: "pro" }] },
+            ],
+          },
+        };
+      },
+    };
+
+    it("refuses an answer that breaks a field's rules or adds a field, with the form again and no model call", async () => {
+      const model = scriptedModel();
+      const deps = makeDeps(model, askFormTool);
+      const asked = await run(deps, "turn-1", "book me in");
+      assert.ok(asked.some((m) => m.event.type === "ui" && m.event.block.kind === "form"));
+      const callsAfterQuestion = model.doStreamCalls.length;
+
+      const refused: unknown[] = [
+        undefined,
+        { email: "not an email", plan: "pro" },
+        { email: "me@example.com", plan: "gold" },
+        { email: "me@example.com", plan: "pro", extra: "x" },
+      ];
+      for (const form of refused) {
+        const sent = await run(deps, "turn-2", "", true, { form });
+        assert.deepEqual(sent.map((m) => m.event.type), ["text", "ui", "done"]);
+        assert.equal(model.doStreamCalls.length, callsAfterQuestion, "the model must not run for a refused answer");
+      }
+    });
+
+    it("lets a valid form through and writes the answers into the model's text and the stored history", async () => {
+      const model = scriptedModel();
+      const deps = makeDeps(model, askFormTool);
+      const saved: Array<{ role: string; content: string }> = [];
+      deps.storageAdaptor = {
+        async saveMessage(_id, message) {
+          saved.push({ role: message.role, content: message.content });
+        },
+        async loadConversation() {
+          return null;
+        },
+        async saveFeedback() {},
+        async deleteConversation() {},
+      };
+      await run(deps, "turn-1", "book me in");
+      const callsAfterQuestion = model.doStreamCalls.length;
+
+      const sent = await run(deps, "turn-2", "", true, { form: { email: "me@example.com", plan: "pro" } });
+      assert.ok(sent.some((m) => m.event.type === "text" && m.event.content === "Thanks."));
+      assert.ok(model.doStreamCalls.length > callsAfterQuestion);
+      const prompt = JSON.stringify(model.doStreamCalls[model.doStreamCalls.length - 1].prompt);
+      assert.match(prompt, /Submitted form: email: me@example\.com; plan: pro/);
+      assert.ok(saved.some((m) => m.role === "user" && m.content === "Submitted form: email: me@example.com; plan: pro"));
+    });
+
+    it("does not put the answers into any server event", async () => {
+      const model = scriptedModel();
+      const deps = makeDeps(model, askFormTool);
+      const emitted: string[] = [];
+      for (const name of ["turnDone", "llmCall", "toolCall", "audit"] as const) {
+        deps.events.on(name, (payload) => emitted.push(JSON.stringify(payload)));
+      }
+      await run(deps, "turn-1", "book me in");
+      await run(deps, "turn-2", "", true, { form: { email: "me@example.com", plan: "pro" } });
+      assert.equal(emitted.some((e) => e.includes("me@example.com")), false);
+    });
+  });
+});

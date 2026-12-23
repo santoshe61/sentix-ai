@@ -25,6 +25,74 @@ test("isUiBlock: attachment_request accepts a well-formed combine, rejects a mal
   assert.equal(isUiBlock({ ...base, combine: "yes" }), false);
 });
 
+test("isUiBlock: options checks display, searchable, required and that a default is an offered value", () => {
+  const base = { kind: "options", label: "City", options: [{ label: "A", value: "a" }, { label: "B", value: "b" }] };
+  assert.equal(isUiBlock({ ...base, display: "select", searchable: true, multiple: true, required: false }), true);
+  assert.equal(isUiBlock({ ...base, display: "radio" }), false);
+  assert.equal(isUiBlock({ ...base, searchable: "yes" }), false);
+  assert.equal(isUiBlock({ ...base, defaultValue: "a" }), true);
+  assert.equal(isUiBlock({ ...base, multiple: true, defaultValue: ["a", "b"] }), true);
+  assert.equal(isUiBlock({ ...base, defaultValue: "zzz" }), false);
+  assert.equal(isUiBlock({ ...base, defaultValue: ["a", "zzz"] }), false);
+});
+
+test("isUiBlock: validations must be an object of correctly typed keys with a compilable pattern", () => {
+  const base = { kind: "text_input", label: "Pincode" };
+  assert.equal(isUiBlock({ ...base, validations: { pattern: "^[0-9]{6}$", minLength: 6, maxLength: 6 } }), true);
+  assert.equal(isUiBlock({ ...base, validations: { min: "2026-01-01", max: "2026-12-31" } }), true);
+  assert.equal(isUiBlock({ ...base, validations: { pattern: "([" } }), false);
+  assert.equal(isUiBlock({ ...base, validations: { minLength: "6" } }), false);
+  assert.equal(isUiBlock({ ...base, validations: "none" }), false);
+  assert.equal(isUiBlock({ ...base, required: "yes" }), false);
+});
+
+test("isUiBlock: the old flat rule fields are refused so an unmigrated author notices", () => {
+  assert.equal(isUiBlock({ kind: "text_input", label: "Age", min: 18 }), false);
+  assert.equal(isUiBlock({ kind: "text_input", label: "Pin", pattern: "^[0-9]{6}$" }), false);
+  assert.equal(isUiBlock({ kind: "attachment_request", label: "Photos", accept: "image", maxFiles: 3 }), false);
+  assert.equal(isUiBlock({ kind: "attachment_request", label: "Photos", accept: "image", maxSizeMB: 5 }), false);
+  assert.equal(isUiBlock({ kind: "attachment_request", label: "Photos", accept: "image", validations: { max: 3, maxSizeMB: 5 } }), true);
+});
+
+test("isUiBlock: link_button display is button or text", () => {
+  const base = { kind: "link_button", label: "Log in", url: "/login" };
+  assert.equal(isUiBlock({ ...base, display: "text" }), true);
+  assert.equal(isUiBlock({ ...base, display: "button" }), true);
+  assert.equal(isUiBlock({ ...base, display: "pill" }), false);
+});
+
+test("isUiBlock: location_request needs a label, and `required` must be a boolean", () => {
+  assert.equal(isUiBlock({ kind: "location_request", label: "Where are you?" }), true);
+  assert.equal(isUiBlock({ kind: "location_request", label: "Where are you?", required: false }), true);
+  assert.equal(isUiBlock({ kind: "location_request" }), false);
+  assert.equal(isUiBlock({ kind: "location_request", label: "x", required: "no" }), false);
+});
+
+test("isUiBlock: a form needs fields, a flowId, or both", () => {
+  const field = { key: "name", kind: "text_input", label: "Name" };
+  assert.equal(isUiBlock({ kind: "form", label: "Details", fields: [field] }), true);
+  assert.equal(isUiBlock({ kind: "form", label: "Details", flowId: "123" }), true);
+  assert.equal(isUiBlock({ kind: "form", label: "Details", flowId: "123", fields: [field], cta: "Open", required: false }), true);
+  assert.equal(isUiBlock({ kind: "form", label: "Details" }), false);
+  assert.equal(isUiBlock({ kind: "form", label: "Details", fields: [] }), false);
+  assert.equal(isUiBlock({ kind: "form", label: "Details", flowId: "" }), false);
+  assert.equal(isUiBlock({ kind: "form", fields: [field] }), false);
+  assert.equal(isUiBlock({ kind: "form", label: "Details", fields: [field], cta: 5 }), false);
+});
+
+test("isUiBlock: form fields need a unique identifier key, a plain question kind and a valid block", () => {
+  const ok = { kind: "text_input", label: "Name" };
+  assert.equal(isUiBlock({ kind: "form", label: "x", fields: [{ ...ok }] }), false, "no key");
+  assert.equal(isUiBlock({ kind: "form", label: "x", fields: [{ ...ok, key: "1st" }] }), false, "key must start with a letter");
+  assert.equal(isUiBlock({ kind: "form", label: "x", fields: [{ ...ok, key: "first name" }] }), false, "key must be an identifier");
+  assert.equal(isUiBlock({ kind: "form", label: "x", fields: [{ ...ok, key: "a" }, { ...ok, key: "a" }] }), false, "keys are unique");
+  assert.equal(isUiBlock({ kind: "form", label: "x", fields: [{ kind: "location_request", label: "Where", key: "a" }] }), false, "only text_input and options");
+  assert.equal(isUiBlock({ kind: "form", label: "x", fields: [{ kind: "text_input", key: "a" }] }), false, "the field must be a valid block");
+  assert.equal(isUiBlock({ kind: "form", label: "x", fields: [{ ...ok, key: "a", validations: { pattern: "(" } }] }), false, "a bad pattern is caught");
+  const tooMany = Array.from({ length: 31 }, (_, i) => ({ ...ok, key: `f${i}` }));
+  assert.equal(isUiBlock({ kind: "form", label: "x", fields: tooMany }), false, "at most 30 fields");
+});
+
 test("isUiBlock: an unknown kind still passes (forward compatibility)", () => {
   assert.equal(isUiBlock({ kind: "carousel_v9", anything: 1 }), true);
 });

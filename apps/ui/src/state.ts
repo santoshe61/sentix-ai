@@ -10,7 +10,7 @@ export type TranscriptItem =
   | { id: string; kind: "system_notice"; text: string }
   | { id: string; kind: "agent_text"; content: string }
   | { id: string; kind: "user_text"; content: string }
-  /** A transient "Searching…"/"Thinking…" row — see `StatusEvent` in envelope.ts. Removed from
+  /** A transient "Searching…"/"Typing…" row — see `StatusEvent` in envelope.ts. Removed from
    *  the transcript once the next real event for this turn arrives, never left dangling. */
   | { id: string; kind: "status"; label: string; icon?: string }
   /**
@@ -123,11 +123,23 @@ export class WidgetStore {
  *  (`download_artifact`, `link_button`, an unknown future kind) is an offer or a notice that
  *  nothing can "answer", so it must never count as pending (B6: an unknown kind used to lock the
  *  composer for good). */
-const QUESTION_BLOCK_KINDS = new Set(["text_input", "options", "attachment_request"]);
+const QUESTION_BLOCK_KINDS = new Set(["text_input", "options", "attachment_request", "location_request", "form"]);
 
 /**
- * True while any agent-posed question block (`text_input`, `options`, `attachment_request`) is
- * still unanswered. Offers such as `download_artifact` and `link_button`, and any unrecognized
+ * True when the widget can show `block` as something to answer. Every question kind can, except a
+ * `form` with no `fields` (one that only has a WhatsApp `flowId`): the web has nothing to draw for
+ * it, so it must not lock the composer behind a question nobody can answer here.
+ */
+function isAnswerableHere(block: { kind: string }): boolean {
+  if (!QUESTION_BLOCK_KINDS.has(block.kind)) return false;
+  if (block.kind !== "form") return true;
+  const fields = (block as { fields?: unknown }).fields;
+  return Array.isArray(fields) && fields.length > 0;
+}
+
+/**
+ * True while any agent-posed question block (`text_input`, `options`, `attachment_request`,
+ * `location_request`, `form`) is still unanswered. Offers such as `download_artifact` and `link_button`, and any unrecognized
  * future kind, are deliberately not counted. Backs
  * `features.lockInputOnFormRequest`: the composer stays disabled while this is true, so a
  * user can't type past a pending question and silently skip whatever client-side validation
@@ -141,7 +153,7 @@ const QUESTION_BLOCK_KINDS = new Set(["text_input", "options", "attachment_reque
  */
 export function hasPendingForm(transcript: TranscriptItem[]): boolean {
   return transcript.some(
-    (item) => item.kind === "ui_block" && !item.locked && QUESTION_BLOCK_KINDS.has(item.block.kind),
+    (item) => item.kind === "ui_block" && !item.locked && isAnswerableHere(item.block),
   );
 }
 

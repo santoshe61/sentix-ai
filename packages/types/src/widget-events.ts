@@ -1,4 +1,4 @@
-import type { ChatError } from "@sentix-ai/protocol";
+import type { ChatError, FormAnswer, LocationAnswer, Validations } from "@sentix-ai/protocol";
 
 /** Which kind of question a `ui` block represents, collapsed from the wire-level block shape —
  *  see `FormEvent`'s doc comment for the exact collapsing rules. Shared between `FormEvent`'s
@@ -15,22 +15,23 @@ export type FormAnswerType =
   | "time"
   | "month"
   | "week"
-  | "slider";
+  | "slider"
+  | "file"
+  | "location"
+  | "form";
 
 /**
  * The constraints a `"asked"`-stage `FormEvent` carries — everything a custom validator would
  * need to check a value *before* the user submits it, without having to reverse-engineer them
- * from the rendered DOM. All optional because most fields only apply to some `type`s (e.g.
- * `options` is only present for `"select"`/`"multi-select"`) — see `TextInputBlock`/
- * `OptionsBlock` on `@sentix-ai/protocol` for which combination applies to which `type`.
+ * from the rendered DOM. It is the block's own `Validations` (the same keys a flow or tool wrote,
+ * with the input type's built-in defaults filled in) plus `required` and, for a choice, the
+ * offered `options`. All optional because most fields only apply to some `type`s — see
+ * `TextInputBlock`/`OptionsBlock`/`AttachmentRequestBlock` on `@sentix-ai/protocol` for which
+ * combination applies to which `type`.
  */
-export interface FormFieldConstraints {
-  min?: number | string;
-  max?: number | string;
-  step?: number;
-  maxLength?: number;
-  minLength?: number;
-  pattern?: string;
+export interface FormFieldConstraints extends Validations {
+  /** Whether an answer is needed before Submit is enabled. */
+  required?: boolean;
   /** `"select"`/`"multi-select"` only — the exact choices the user can pick from. */
   options?: Array<{ label: string; value: string }>;
 }
@@ -56,13 +57,21 @@ export interface WidgetEventMap {
    *   Exists specifically so a host page can register its own client-side validation against
    *   `constraints` ahead of the user submitting anything, rather than only finding out what was
    *   asked after the fact.
-   * - `"answered"` — fires once the user actually submits a value, same as the original
-   *   `FormEvent`/`OptionsEvent` behavior.
+   * - `"answered"` — fires once the user submits a value (Submit is only enabled once it passes
+   *   the block's rules), BEFORE the widget does anything with it: before it locks the card,
+   *   before an upload is compressed or merged, before anything is sent. The payload is the raw
+   *   answer and it is mutable. A listener (it may be `async`; the widget waits for each in
+   *   registration order) can replace `value`, or `files` for an upload (to compress or join
+   *   pictures its own way), and everything after works on the changed values. A change that no
+   *   longer passes the block's rules is dropped and the user's own answer is sent instead, and
+   *   the server checks the answer again whatever a listener did. A listener that throws is
+   *   logged and skipped.
    *
-   * `type` collapses every `TextInputBlock.inputType` onto one of `FormAnswerType`'s twelve
-   * values (`"multiline"`/text-or-undefined → `"text"`; `"tel"`/`"mobile"` → `"phone"`; `"range"`
-   * → `"slider"`) and every `OptionsBlock` onto `"select"`/`"multi-select"` per its own
-   * `multiple` flag — identically for both stages. `query` is the block's own `label`, i.e. the
+   * `type` collapses every `TextInputBlock.inputType` onto one of `FormAnswerType`'s values
+   * (`"multiline"`/text-or-undefined → `"text"`; `"tel"`/`"mobile"` → `"phone"`; `"range"`
+   * → `"slider"`), every `OptionsBlock` onto `"select"`/`"multi-select"` per its own
+   * `multiple` flag, a `location_request` block onto `"location"` and a `form` block onto
+   * `"form"` — identically for both stages. `query` is the block's own `label`, i.e. the
    * actual question the agent asked (`"What's your preferred visit date?"`, not `"Preferred
    * date"`'s field name) — also identical for both stages, so a listener can correlate an
    * `"asked"` and its later `"answered"` by `query` (plus arrival order) without a shared id.
@@ -78,6 +87,21 @@ export interface WidgetEventMap {
          *  time, deliberately kept as their native ISO string rather than converted to a JS
          *  `Date` (see the widget's own coercion comment on why: timezone ambiguity). */
         value: string | number | string[];
+        /** `"file"` answers only: the picked `File`s exactly as the user chose them (`value` is
+         *  their names). Replace the array to send other files, for example ones compressed by
+         *  your own code. The widget still applies its own compression and `combine` on top. */
+        files?: File[];
+        /** `"location"` answers only: the place the user shared, exactly as the browser gave it
+         *  (`value` is a short readable note such as "Shared location", never the coordinates).
+         *  Replace it to send another place, for example one snapped to a service area. Absent
+         *  when the user skipped an optional question or typed an address instead. A replacement
+         *  that is not a valid place is dropped. Personal data: handle it as such. */
+        location?: LocationAnswer;
+        /** `"form"` answers only: every field's answer by its `key` (`value` is a short readable
+         *  note, never the answers). Replace it to send other answers; a replacement that breaks
+         *  the form's rules is dropped. Absent when the user skipped an optional form. Personal
+         *  data: handle it as such. */
+        form?: FormAnswer;
       };
   ToolEvent: { toolCallId: string; name: string };
   ToolResultEvent: { toolCallId: string; output: unknown };

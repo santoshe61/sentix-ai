@@ -29,8 +29,8 @@ function delay(ms: number, signal: AbortSignal): Promise<void> {
  * that reference; the turns after that deliberately walk through every input shape the current
  * protocol can express — single-select, multi-select, every `TextInputBlock.inputType`
  * (text/multiline/number/date/month/time/range/email/tel/mobile/url), each with a representative
- * restriction (`pattern`/`min`/`max`/`step`/`maxLength`/`minLength`), image/PDF/any-file
- * attachment requests (each with `maxFiles`/`maxSizeMB`), and a download artifact — so all of
+ * rule (`validations: { pattern, min, max, step, maxLength, minLength }`), image/PDF/any-file
+ * attachment requests (each with `validations: { max, maxSizeMB }`), and a download artifact — so all of
  * them get exercised in one sitting instead of only ever being reachable by hand-crafting a
  * specific conversation. Replaced by a real SSE/WebSocket-backed `Transport` in Phase 4/5 —
  * nothing outside this file needs to change when that happens (see `transport/types.ts`).
@@ -82,19 +82,16 @@ export class MockTransport implements Transport {
             kind: "text_input",
             label: "Delivery pincode",
             placeholder: "e.g. 400001",
-            // Restriction-hint example: exactly 6 digits, enforced client-side via the native
-            // maxlength/minlength/pattern attributes + reportValidity() — see
-            // TextInputBlock's doc comment on why this is a hint, not a server-side guarantee.
-            maxLength: 6,
-            minLength: 6,
-            pattern: "^[0-9]{6}$",
+            // Example rules: exactly 6 digits. The widget keeps Submit disabled until the answer
+            // passes, and a server re-checks it (the pattern must match the whole answer).
+            validations: { maxLength: 6, minLength: 6, pattern: "[0-9]{6}" },
           },
         });
         break;
       }
       // Turn 2: pincode submitted → ask how to deliver via an options UI block.
       case 1: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(700, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Great — and how would you like it delivered?" });
@@ -135,19 +132,19 @@ export class MockTransport implements Transport {
       }
       // Turn 4: number input.
       case 3: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "How many units are affected?" });
         emit({
           type: "ui",
-          block: { kind: "text_input", label: "Unit count", placeholder: "e.g. 2", inputType: "number", min: 1, max: 50, step: 1 },
+          block: { kind: "text_input", label: "Unit count", placeholder: "e.g. 2", inputType: "number", validations: { min: 1, max: 50, step: 1 } },
         });
         break;
       }
       // Turn 5: date input.
       case 4: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "What's your preferred visit date?" });
@@ -159,7 +156,7 @@ export class MockTransport implements Transport {
       }
       // Turn 6: multiline ("large text") input.
       case 5: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Anything else we should know before the visit?" });
@@ -176,31 +173,31 @@ export class MockTransport implements Transport {
       }
       // Turn 7: attachment request — photo.
       case 6: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Could you attach a photo of the issue?" });
         emit({
           type: "ui",
-          block: { kind: "attachment_request", label: "Photo of the issue", accept: "image", multiple: true, maxFiles: 3, maxSizeMB: 5 },
+          block: { kind: "attachment_request", label: "Photo of the issue", accept: "image", multiple: true, validations: { max: 3, maxSizeMB: 5 } },
         });
         break;
       }
       // Turn 8: attachment request — PDF.
       case 7: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "And your original invoice, if you still have it?" });
         emit({
           type: "ui",
-          block: { kind: "attachment_request", label: "Invoice (PDF)", accept: "pdf", maxFiles: 1, maxSizeMB: 10 },
+          block: { kind: "attachment_request", label: "Invoice (PDF)", accept: "pdf", validations: { max: 1, maxSizeMB: 10 } },
         });
         break;
       }
       // Turn 9: attachment request — any file, multiple, an explicit-extension example.
       case 8: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Anything else worth attaching — warranty card, screenshots, etc.?" });
@@ -211,15 +208,14 @@ export class MockTransport implements Transport {
             label: "Other supporting files",
             accept: [".pdf", ".docx", ".zip", ".jpg", ".png"],
             multiple: true,
-            maxFiles: 5,
-            maxSizeMB: 15,
+            validations: { max: 5, maxSizeMB: 15 },
           },
         });
         break;
       }
       // Turn 10: email input.
       case 9: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "What's the best email to send updates to?" });
@@ -231,7 +227,7 @@ export class MockTransport implements Transport {
       }
       // Turn 11: tel input, with a pattern restricting it to a plausible phone-number shape.
       case 10: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "And a phone number, in case we need to reach you?" });
@@ -242,14 +238,14 @@ export class MockTransport implements Transport {
             label: "Phone number",
             placeholder: "+91 98765 43210",
             inputType: "tel",
-            pattern: "^[0-9+ -]{7,15}$",
+            validations: { pattern: "[0-9+ -]{7,15}" },
           },
         });
         break;
       }
       // Turn 12: url input.
       case 11: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "If you found this issue in a review or forum post, mind sharing the link?" });
@@ -261,7 +257,7 @@ export class MockTransport implements Transport {
       }
       // Turn 13: month input.
       case 12: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Roughly which month was this purchased, for warranty purposes?" });
@@ -273,32 +269,32 @@ export class MockTransport implements Transport {
       }
       // Turn 14: range input — min/max/step all set explicitly.
       case 13: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "On a scale of 1–10, how urgent is this for you?" });
         emit({
           type: "ui",
-          block: { kind: "text_input", label: "Urgency", inputType: "range", min: 1, max: 10, step: 1 },
+          block: { kind: "text_input", label: "Urgency", inputType: "range", validations: { min: 1, max: 10, step: 1 } },
         });
         break;
       }
       // Turn 15: time input, with a min/max restricting it to business hours.
       case 14: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Last one — what time works best for a visit?" });
         emit({
           type: "ui",
-          block: { kind: "text_input", label: "Preferred time", inputType: "time", min: "09:00", max: "18:00" },
+          block: { kind: "text_input", label: "Preferred time", inputType: "time", validations: { min: "09:00", max: "18:00" } },
         });
         break;
       }
       // Turn 16: mobile input — a dedicated 10-digit-starting-6-9 shape, distinct from the split
       // tel field above (this is deliberately the "just one WhatsApp-reachable number" case).
       case 15: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Last thing — what's a mobile number we can WhatsApp updates to?" });
@@ -310,7 +306,7 @@ export class MockTransport implements Transport {
       }
       // Turn 17: week input.
       case 16: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "And which week should we schedule the technician's visit for?" });
@@ -339,7 +335,174 @@ export class MockTransport implements Transport {
         });
         break;
       }
-      // Turn 19+: everything above answered (or any further message) → final confirmation, no
+      // Turn 19: a location request (the browser's own geolocation prompt, typed-address fallback).
+      case 18: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Where should the technician come?" });
+        emit({ type: "ui", block: { kind: "location_request", label: "Share the visit location", required: false } });
+        break;
+      }
+      // Turn 20: a form, i.e. several questions with one Submit (an optional one, so Skip shows).
+      case 19: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Please fill in these contact details." });
+        emit({
+          type: "ui",
+          block: {
+            kind: "form",
+            label: "Contact details",
+            required: false,
+            fields: [
+              { key: "email", kind: "text_input", label: "Email", inputType: "email" },
+              { key: "visit", kind: "text_input", label: "Visit date", inputType: "date" },
+              { key: "notes", kind: "text_input", label: "Notes", inputType: "multiline", required: false, validations: { maxLength: 200 } },
+              { key: "plan", kind: "options", label: "Plan", options: [{ label: "Basic", value: "basic" }, { label: "Pro", value: "pro" }] },
+              { key: "extras", kind: "options", label: "Extras", multiple: true, required: false, options: [{ label: "Express", value: "express" }, { label: "Weekend", value: "weekend" }] },
+            ],
+          },
+        });
+        break;
+      }
+      // Turn 21: single pick as a dropdown (always has its own Submit, so the pick can be checked).
+      case 20: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Which city is the visit in?" });
+        emit({
+          type: "ui",
+          block: {
+            kind: "options",
+            label: "City (dropdown)",
+            display: "select",
+            options: [
+              { label: "Bengaluru", value: "blr" },
+              { label: "Mumbai", value: "bom" },
+              { label: "Delhi", value: "del" },
+              { label: "Chennai", value: "maa" },
+            ],
+          },
+        });
+        break;
+      }
+      // Turn 22: single pick as a type-to-filter combobox, with a pre-selected default.
+      case 21: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "And which country?" });
+        emit({
+          type: "ui",
+          block: {
+            kind: "options",
+            label: "Country (searchable)",
+            display: "select",
+            searchable: true,
+            defaultValue: "in",
+            options: [
+              { label: "India", value: "in" },
+              { label: "Indonesia", value: "id" },
+              { label: "Ireland", value: "ie" },
+              { label: "Italy", value: "it" },
+              { label: "Japan", value: "jp" },
+              { label: "Singapore", value: "sg" },
+            ],
+          },
+        });
+        break;
+      }
+      // Turn 23: several picks in a searchable dropdown (removable pills), with a min and a max.
+      case 22: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Which languages can the technician speak? Pick two or three." });
+        emit({
+          type: "ui",
+          block: {
+            kind: "options",
+            label: "Languages (searchable, multiple)",
+            display: "select",
+            searchable: true,
+            multiple: true,
+            validations: { min: 2, max: 3 },
+            options: [
+              { label: "English", value: "en" },
+              { label: "Hindi", value: "hi" },
+              { label: "Kannada", value: "kn" },
+              { label: "Tamil", value: "ta" },
+              { label: "Telugu", value: "te" },
+            ],
+          },
+        });
+        break;
+      }
+      // Turn 24: tap-to-answer list with a muted description under each option.
+      case 23: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "How should we contact you about the visit?" });
+        emit({
+          type: "ui",
+          block: {
+            kind: "options",
+            label: "Contact method (list with descriptions)",
+            options: [
+              { label: "WhatsApp", value: "whatsapp", description: "Fastest, replies within minutes" },
+              { label: "Phone call", value: "call", description: "Between 9 am and 6 pm" },
+              { label: "Email", value: "email", description: "Within one working day" },
+            ],
+          },
+        });
+        break;
+      }
+      // Turn 25: an optional text question with a pre-filled default (shows Skip).
+      case 24: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Is there a name we should ask for on arrival?" });
+        emit({
+          type: "ui",
+          block: { kind: "text_input", label: "Name on the door (optional)", required: false, defaultValue: "Reception", validations: { maxLength: 30 } },
+        });
+        break;
+      }
+      // Turn 26: photos that the widget joins into one picture before sending.
+      case 25: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Add up to four photos. We will join them into one picture." });
+        emit({
+          type: "ui",
+          block: {
+            kind: "attachment_request",
+            label: "Photos to join",
+            accept: "image",
+            multiple: true,
+            validations: { max: 4, maxSizeMB: 10 },
+            combine: { maxFiles: 4, format: "webp", direction: "vertical", gap: 8, numbered: true },
+          },
+        });
+        break;
+      }
+      // Turn 27: the two looks of a link (button and plain text link), in one reply.
+      case 26: {
+        emit({ type: "status", label: "Typing…" });
+        await delay(500, signal);
+        if (signal.aborted) return;
+        emit({ type: "text", content: "Some links that might help." });
+        emit({ type: "ui", block: { kind: "link_button", label: "Open the help centre", url: "https://example.com/help", display: "button" } });
+        emit({ type: "ui", block: { kind: "link_button", label: "Read the warranty terms", url: "https://example.com/warranty", display: "text", newTab: true } });
+        break;
+      }
+      // Turn 28+: everything above answered (or any further message) → final confirmation, no
       // further UI block — a plain conversational close.
       default: {
         emit({ type: "status", label: "Confirming…" });
