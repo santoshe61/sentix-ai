@@ -24,6 +24,7 @@ import type {
 import type { LanguageModel } from "ai";
 import { describeUiBlockForHistory } from "./ui-history.js";
 import { checkPendingAnswer, isQuestionBlock, rememberQuestion } from "./pending-question.js";
+import { textWithReplyContext } from "./reply-context.js";
 import { mapHistoryToModelMessages, runTurn } from "../agent-runtime/run-turn.js";
 import { buildProcessAttachmentTool } from "../agent-runtime/process-attachment-tool.js";
 import { buildRequestOriginalAttachmentTool } from "../agent-runtime/request-original-attachment-tool.js";
@@ -185,7 +186,7 @@ export async function runTurnPipeline<TAuthUser>(
     // check below already uses — a `programmatic` turn is developer/business-policy tier.
     if (request.message.source === "user") {
       const maxInputTokens = deps.guardrails.executionLimits?.maxUserInputTokens ?? DEFAULT_MAX_USER_INPUT_TOKENS;
-      if (estimateTokens(request.message.content) > maxInputTokens) {
+      if (estimateTokens(textWithReplyContext(request.message)) > maxInputTokens) {
         throw validationError(
           "input_too_long",
           `Message is too long (estimated over ${maxInputTokens} tokens).`,
@@ -279,7 +280,7 @@ export async function runTurnPipeline<TAuthUser>(
     // (`sendMessage(msg, true)`) originates from the host page's own JS, developer/business
     // policy tier per the design doc → "## Trust model", not end-user free text.
     if (request.message.source === "user") {
-      const inputCheck = await moderateContent(request.message.content, deps.guardrails.moderation?.categories, classify);
+      const inputCheck = await moderateContent(textWithReplyContext(request.message), deps.guardrails.moderation?.categories, classify);
       if (inputCheck.flagged) {
         throw moderationError(
           "input_moderation_blocked",
@@ -338,7 +339,9 @@ export async function runTurnPipeline<TAuthUser>(
       temperature: deps.temperature,
       systemPrompt,
       history: mapHistoryToModelMessages(history),
-      userMessage: request.message.content,
+      // A quoted message (WhatsApp swipe-reply) goes in front as one "In reply to: ..." line. The
+      // stored history above keeps only what the user typed.
+      userMessage: textWithReplyContext(request.message),
       availableTools,
       gateway: deps.gateway,
       toolTimeoutMs: deps.gatewayConfig.timeouts?.toolMs,

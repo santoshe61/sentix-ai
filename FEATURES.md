@@ -667,12 +667,25 @@ createChatbotServer({
   signature a request is rejected.
 - `mapIdentity` turns a sender's phone number into your `conversationId` and an optional auth token.
   The default uses the phone number for both.
-- Text and media both work; media goes through `processAttachment`.
+- Text and media both work; media goes through `processAttachment`. The same `whatsapp` object also
+  works on `createGuidedServer`, so a guided flow answers on WhatsApp too.
 - Rich blocks are downgraded to WhatsApp message types: reply buttons for up to 3 short options, a
-  list for more, a document or image link for downloads, plain text otherwise.
-- **Without a `storageAdaptor`, each WhatsApp message is a fresh conversation with no memory.**
-- Meta's 24-hour window and approved-template rules are not enforced by the adapter.
-- Reply-button and list taps are not handled yet.
+  list (with each option's description) for up to 10, numbered text for more or for `multiple`, a URL
+  button for `link_button`, a document or image link for downloads, and a plain message with a format
+  hint for `text_input` and `attachment_request`.
+- **Answering:** a tap is always an answer; after a question the next typed reply or file is the
+  answer and is checked against the question's rules (`required`, `validations`). "skip" and
+  "cancel" are understood, and a numbered reply or a typed label picks an option.
+- **Files** (photos, documents, voice notes, videos) are taken only when asked for and only of the
+  accepted type; unsolicited files and stickers are refused. `validations.min` above 1 cannot be
+  enforced, since each file is its own message.
+- **Typing indicator:** the visitor sees "typing…" while a reply is prepared (Meta's mark-as-read call
+  with `typing_indicator`), refreshed once for a slow turn; a failure never blocks the reply.
+- **Reply context:** a swipe-reply reaches the model as `In reply to: "..."` (`message.replyTo`). The
+  quoted words come from the server's own copy of what it sent, kept by message id for seven days.
+- **Without a `storageAdaptor`, each WhatsApp message is a fresh conversation with no memory** (not
+  needed for guided mode).
+- Meta's 24-hour window and approved-template rules are not enforced; the server never starts a chat.
 
 ### Custom channels
 
@@ -810,7 +823,7 @@ and guided nodes produce them for you.
 |---|---|---|
 | `text_input` | `label`, `placeholder?`, `inputType?` (`text`, `multiline`, `number`, `date`, `month`, `week`, `time`, `range`, `email`, `tel`, `mobile`, `url`), `required?`, `defaultValue?`, `validations?` | An input; Submit stays disabled until the answer passes |
 | `options` | `label`, `options[] { label, value, description? }`, `multiple?`, `display?` (`"list"` or `"select"`), `searchable?`, `required?`, `defaultValue?`, `validations?` | `"list"`: tap buttons (radio/checkbox style with `multiple`); `description` shows as a muted second line. `"select"`: a dropdown with its own Submit; `searchable` makes it a combobox, and `multiple` shows removable pills |
-| `attachment_request` | `label`, `accept`, `multiple?`, `required?`, `validations?`, `combine?` | A file picker card |
+| `attachment_request` | `label`, `accept` (`"image"`, `"pdf"`, `"text"`, `"audio"`, `"video"`, `"any"` or a MIME list), `multiple?`, `required?`, `validations?`, `combine?` | A file picker card |
 | `link_button` | `label`, `url`, `newTab?`, `display?` (`"button"` or `"text"`) | A button or a text link; only `https:` and same-origin URLs open |
 | `download_artifact` | `filename`, `mimeType`, `size`, `url` | A download card |
 | `request_original_attachment` | `attachmentId` | Internal: asks the widget to resend an original |
@@ -933,10 +946,11 @@ Listed so nothing is mistaken for a promise.
 - **Pluggable custom channel adapters and importable bundled defaults** (`SqliteStorageAdaptor`,
   `TieredStore`): the server currently accepts only the built-in Web and WhatsApp channels.
 - **Protocol version negotiation** between widget and backend.
-- **WhatsApp:** enforcement of the 24-hour window and templates, and reply-button or list taps.
+- **WhatsApp:** enforcement of the 24-hour window and templates (the server never starts a chat),
+  location requests and Flows (planned in `plans/whatsapp-inputs.md`).
 - **Widget theming** beyond the accent color and a handful of strings; Shadow DOM isolation.
 - **Persisting agent identity and state** in a `StorageAdaptor`.
 - **Scanned or image-PDF compression** (needs a rendering library; use `attachmentCompressor`).
-- **Guided mode:** WhatsApp channel, translated built-in texts, any LLM fallback.
+- **Guided mode:** translated built-in texts, any LLM fallback.
 - **Deliberately out of scope:** tenant ids, distributed locks, mandatory Redis, permission scopes
   beyond `requiresAuth`, exactly-once tool execution.

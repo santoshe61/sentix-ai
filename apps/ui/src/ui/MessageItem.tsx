@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import {
   DEFAULT_TEL_NUMBER_PATTERN,
   TEL_CODE_PATTERN,
+  acceptToMimePatterns,
   effectiveTextValidations,
   validateAnswer,
   type AttachmentRequestBlock,
@@ -644,7 +645,7 @@ function AttachmentCard({
   // Send stays disabled until the files pass the same check a server runs: enough files, none too
   // large. An optional request can also be sent empty, which skips it.
   const issue = validateAnswer(block, previews.map((p) => p.file));
-  const acceptAttr = Array.isArray(accept) ? accept.join(",") : accept === "image" ? "image/*" : accept === "pdf" ? "application/pdf" : accept === "text" ? "text/*" : undefined;
+  const acceptAttr = acceptToMimePatterns(accept)?.join(",");
   // A combine request is capped by `combine.maxFiles`, whatever `maxFiles` says.
   const effectiveMaxFiles = combine ? combine.maxFiles : multiple ? maxFiles : 1;
   const remainingSlots = effectiveMaxFiles !== undefined ? Math.max(0, effectiveMaxFiles - previews.length) : undefined;

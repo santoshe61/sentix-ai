@@ -82,7 +82,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
 
   /** Per-turn bookkeeping that the UI doesn't need to read directly: which transcript item (if
    *  any) is the turn's transient status row, so a later event for the same turn can remove it
-   *  instead of leaving a stale "Thinking…" row on screen; and, only for a turn `runTurn` sent to
+   *  instead of leaving a stale "Typing…" row on screen; and, only for a turn `runTurn` sent to
    *  auto-resend a retained original (see `handleRequestOriginalAttachment`), the attachment id
    *  to evict from `originalAttachments` once that turn reaches `done`. Every write to an
    *  existing entry here must merge, not replace — see the "status"/"tool_call" cases in

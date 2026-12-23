@@ -3,6 +3,7 @@ export * from "./version.js";
 export * from "./error.js";
 export * from "./ui-schema.js";
 export * from "./validate-answer.js";
+export * from "./accept.js";
 export * from "./transcript.js";
 export * from "./envelope.js";
 export * from "./request.js";

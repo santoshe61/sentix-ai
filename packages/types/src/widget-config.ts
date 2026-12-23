@@ -113,7 +113,7 @@ export interface ChatbotConfigOptions {
      * locks the instant the user sends one message, and stays locked until the agent's
      * response for that turn arrives — one reply out at a time. `false`: the composer stays
      * open, so the user can send several messages in a row while the agent is still
-     * processing/thinking about earlier ones.
+     * processing earlier ones.
      *
      * This is deliberately unrelated to `ui`-block (options/form) answers — those always lock
      * the instant they're submitted, unconditionally, regardless of this flag. An answered

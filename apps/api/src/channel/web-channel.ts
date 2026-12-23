@@ -36,6 +36,12 @@ function isChatTurnRequest(value: unknown): value is ChatTurnRequest {
   if (!v.message || typeof v.message !== "object") return false;
   const message = v.message as Record<string, unknown>;
   if (typeof message.content !== "string" || (message.source !== "user" && message.source !== "programmatic")) return false;
+  // `replyTo`, when sent, must be `{ content: string }`; the turn pipeline then clips and
+  // moderates it like the user's own text.
+  if (message.replyTo !== undefined) {
+    const replyTo = message.replyTo as Record<string, unknown> | null;
+    if (!replyTo || typeof replyTo !== "object" || typeof replyTo.content !== "string") return false;
+  }
   if (v.attachments !== undefined && !isAttachmentMetadataArray(v.attachments)) return false;
   return true;
 }

@@ -91,7 +91,7 @@ export class MockTransport implements Transport {
       }
       // Turn 2: pincode submitted → ask how to deliver via an options UI block.
       case 1: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(700, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Great — and how would you like it delivered?" });
@@ -132,7 +132,7 @@ export class MockTransport implements Transport {
       }
       // Turn 4: number input.
       case 3: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "How many units are affected?" });
@@ -144,7 +144,7 @@ export class MockTransport implements Transport {
       }
       // Turn 5: date input.
       case 4: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "What's your preferred visit date?" });
@@ -156,7 +156,7 @@ export class MockTransport implements Transport {
       }
       // Turn 6: multiline ("large text") input.
       case 5: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Anything else we should know before the visit?" });
@@ -173,7 +173,7 @@ export class MockTransport implements Transport {
       }
       // Turn 7: attachment request — photo.
       case 6: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Could you attach a photo of the issue?" });
@@ -185,7 +185,7 @@ export class MockTransport implements Transport {
       }
       // Turn 8: attachment request — PDF.
       case 7: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "And your original invoice, if you still have it?" });
@@ -197,7 +197,7 @@ export class MockTransport implements Transport {
       }
       // Turn 9: attachment request — any file, multiple, an explicit-extension example.
       case 8: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Anything else worth attaching — warranty card, screenshots, etc.?" });
@@ -215,7 +215,7 @@ export class MockTransport implements Transport {
       }
       // Turn 10: email input.
       case 9: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "What's the best email to send updates to?" });
@@ -227,7 +227,7 @@ export class MockTransport implements Transport {
       }
       // Turn 11: tel input, with a pattern restricting it to a plausible phone-number shape.
       case 10: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "And a phone number, in case we need to reach you?" });
@@ -245,7 +245,7 @@ export class MockTransport implements Transport {
       }
       // Turn 12: url input.
       case 11: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "If you found this issue in a review or forum post, mind sharing the link?" });
@@ -257,7 +257,7 @@ export class MockTransport implements Transport {
       }
       // Turn 13: month input.
       case 12: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Roughly which month was this purchased, for warranty purposes?" });
@@ -269,7 +269,7 @@ export class MockTransport implements Transport {
       }
       // Turn 14: range input — min/max/step all set explicitly.
       case 13: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "On a scale of 1–10, how urgent is this for you?" });
@@ -281,7 +281,7 @@ export class MockTransport implements Transport {
       }
       // Turn 15: time input, with a min/max restricting it to business hours.
       case 14: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Last one — what time works best for a visit?" });
@@ -294,7 +294,7 @@ export class MockTransport implements Transport {
       // Turn 16: mobile input — a dedicated 10-digit-starting-6-9 shape, distinct from the split
       // tel field above (this is deliberately the "just one WhatsApp-reachable number" case).
       case 15: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "Last thing — what's a mobile number we can WhatsApp updates to?" });
@@ -306,7 +306,7 @@ export class MockTransport implements Transport {
       }
       // Turn 17: week input.
       case 16: {
-        emit({ type: "status", label: "Thinking…" });
+        emit({ type: "status", label: "Typing…" });
         await delay(500, signal);
         if (signal.aborted) return;
         emit({ type: "text", content: "And which week should we schedule the technician's visit for?" });

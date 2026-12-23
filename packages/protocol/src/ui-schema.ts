@@ -107,7 +107,7 @@ export interface OptionsBlock {
 
 /** Coarse categories cover the common case; an explicit list covers precision — same
  *  "generic + escape hatch" shape as the rest of this schema. */
-export type AttachmentAccept = "image" | "pdf" | "text" | "any" | string[];
+export type AttachmentAccept = "image" | "pdf" | "text" | "audio" | "video" | "any" | string[];
 
 /**
  * Asks the widget to merge several picked images into ONE image file before upload (e.g. "send

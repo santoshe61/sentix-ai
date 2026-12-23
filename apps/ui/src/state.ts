@@ -10,7 +10,7 @@ export type TranscriptItem =
   | { id: string; kind: "system_notice"; text: string }
   | { id: string; kind: "agent_text"; content: string }
   | { id: string; kind: "user_text"; content: string }
-  /** A transient "Searching…"/"Thinking…" row — see `StatusEvent` in envelope.ts. Removed from
+  /** A transient "Searching…"/"Typing…" row — see `StatusEvent` in envelope.ts. Removed from
    *  the transcript once the next real event for this turn arrives, never left dangling. */
   | { id: string; kind: "status"; label: string; icon?: string }
   /**

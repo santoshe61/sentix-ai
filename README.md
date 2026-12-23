@@ -591,7 +591,8 @@ read: `selection`, `label`, `command`, `phrase`, `fuzzy` or `none`), plus `turnD
 
 **Not built:** handing a conversation to a person (`handoff`; it needs a way for the server to push
 to the widget), any fallback to an LLM, translated texts (the built-in strings are English; override
-them), and a WhatsApp channel for guided mode.
+them). A guided flow can also be served on WhatsApp: pass the same `whatsapp` config to
+`createGuidedServer` (see the WhatsApp section below).
 
 #### Standalone hosting (no existing server to mount into)
 
@@ -631,14 +632,54 @@ const server = createChatbotServer({
 });
 ```
 
+The same `whatsapp` object works on `createGuidedServer`, so a guided flow answers on WhatsApp too
+(no `storageAdaptor` needed: a guided conversation's place lives in the `Store`).
+
 Point Meta's App Dashboard webhook subscription at `https://your-host/webhooks/whatsapp` with
 the same `verifyToken`. Inbound text, media (a caption is kept as the message text) and taps on reply buttons or list
 rows all work — a tap arrives as the option's title with its `value` as `message.selection`, so a
 guided flow matches it exactly. Media downloads through the
-same `processAttachment` path described above, no separate wiring needed. Every `ui` block kind
-gets downgraded to WhatsApp's own message types (reply buttons for ≤3 short options, a list for
-more, a document/image link for `download_artifact`, plain text otherwise) — see
-`apps/api/src/channel/whatsapp-channel.ts`. **Without a `storageAdaptor` configured, WhatsApp
+same `processAttachment` path described above, no separate wiring needed.
+
+**How each question block is shown on WhatsApp** (see `apps/api/src/channel/whatsapp-channel.ts`
+and `whatsapp-reply.ts`):
+
+| Block | On WhatsApp |
+|---|---|
+| `options` | Reply buttons for up to 3 labels of 20 characters or fewer; a list for up to 10 labels of 24 characters or fewer, with each `description` as the row's second line; otherwise numbered text ("Reply with a number"). Nothing is cut off. |
+| `options` with `multiple` | Numbered text ("Reply with the numbers, for example 1, 3"); the reply becomes `selection.value` as an array, so `validations.min`/`max` apply as on the web. |
+| `text_input` | The label, a hint for the expected format (from `inputType` and `validations`) and how to skip or cancel. |
+| `attachment_request` | The label, the accepted kind of file, the size limit, and how to skip or cancel. |
+| `link_button` | A URL button for an `https` link; plain "label: url" text otherwise. |
+| `download_artifact` | A document or image message. |
+
+**Answering.** A tap on a button or row is always an answer. After a question, the visitor's next
+typed reply (or file) is the answer, in the same way as the card on the web: the server checks it
+against the question's `required` and `validations` and, if it fails, sends the reason and the
+question again. Once an answer is accepted, the next message is an ordinary one. Visitors can reply
+`skip` to an optional question and `cancel` to leave any question (in a guided flow, `cancel` goes
+back to the menu). A numbered reply ("3", "1, 3") or a typed option label becomes that option.
+
+**Files.** Photos, documents, voice notes (`accept: "audio"`) and videos (`accept: "video"`) are taken
+only when an `attachment_request` is waiting and the file matches its `accept`. A file nobody asked
+for, and any sticker, gets a polite refusal and is not processed. WhatsApp sends each file as its own
+message, so `validations.min` above 1 cannot be enforced on this channel (per-file `accept` and
+`maxSizeMB` are).
+
+**Typing indicator.** As soon as a reply is certain, the visitor sees WhatsApp's "typing…" bubble (it
+is Meta's mark-as-read call with a `typing_indicator`, so their message also gets the blue ticks). It
+is shown again once after 20 seconds for a slow turn, and clears when the first reply is sent. A
+failure of that call never blocks the reply. The same happens in guided mode. A message that is only
+refused (an unrequested file) gets no bubble.
+
+**Reply context.** When the visitor swipe-replies to one of our messages, the model is shown it as an
+`In reply to: "..."` line in front of their text (`message.replyTo`), so "yes, that one" has something
+to point at. Meta sends only the id of the quoted message, so the server keeps the words of every
+message it sends, by id, for seven days in the `Store` (500 characters each). A quote it does not know
+is ignored. A typed reply that quotes an older message than the waiting question is a normal message,
+not the answer. Guided mode ignores `replyTo`.
+
+**Without a `storageAdaptor` configured, WhatsApp
 conversations have no memory across turns** — there's no client to resend a signed transcript
 the way the Web widget does, so every inbound message becomes a fresh, historyless turn; startup
 validation warns about this. Session-window/approved-template timing (Meta only allows freeform

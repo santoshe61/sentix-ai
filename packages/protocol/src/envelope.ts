@@ -23,7 +23,7 @@ export interface TextEvent {
  * Safe UX metadata authored by the runtime/tool layer, never the model's raw chain-of-thought
  * streamed verbatim — both a privacy concern (unintended leakage) and a trust-model one (see
  * the Trust model decision: reasoning text is untrusted-content surface). `label` is an open
- * string, not a fixed enum — "thinking"/"searching" are presets, not the ceiling.
+ * string, not a fixed enum — "typing"/"searching" are presets, not the ceiling.
  */
 export interface StatusEvent {
   type: "status";
@@ -122,6 +122,15 @@ export interface UserMessage {
    * which node is waiting. Additive: an old server ignores it, an old widget never sends it.
    */
   answer?: boolean;
+  /**
+   * The earlier message this one replies to, when the user quoted it (WhatsApp's swipe-reply).
+   * `content` is the words of the quoted message. A channel fills it from its own copy of what it
+   * sent (WhatsApp only tells us the quoted message's id), and an LLM server hands it to the model
+   * as a short "In reply to: ..." line in front of the message, so "yes, that one" has something
+   * to point at. It is treated as user-typed text: clipped, size-checked and moderated like the
+   * message itself. A guided server ignores it. Additive: an old server ignores it too.
+   */
+  replyTo?: { content: string };
 }
 
 /** Reserved `selection.value` a widget sends (with `features.startOnOpen`) to open a guided

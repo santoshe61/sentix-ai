@@ -101,7 +101,7 @@ describe("ChatbotWidgetImpl — original attachment retention", () => {
     // A status event during the resend turn must not clobber the turnMeta bookkeeping that
     // remembers which attachment id this turn is resending (the merge-not-replace fix) —
     // otherwise the eviction below silently wouldn't happen.
-    transport.emit(resendTurnId, { type: "status", label: "Thinking…" });
+    transport.emit(resendTurnId, { type: "status", label: "Typing…" });
     transport.emit(resendTurnId, { type: "done", turnId: resendTurnId });
 
     transport.emit(firstTurnId, { type: "ui", block: { kind: "request_original_attachment", attachmentId } });

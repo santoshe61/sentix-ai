@@ -4,6 +4,7 @@ import type { AttachmentInput, ChatbotServer, GuidedFile, GuidedServerConfig, St
 import { TieredStore } from "./store/tiered-store.js";
 import { ServerEventBus } from "./server-event-bus.js";
 import { createMountedHandler, DEFAULT_MAX_MULTIPART_BODY_BYTES } from "./hosting/mounted-adapter.js";
+import { createWhatsAppHandler, WHATSAPP_WEBHOOK_PATH } from "./hosting/whatsapp-adapter.js";
 import { createCancelAuthorizer, handleResumeRequest, wrapEmitWithResumeRecording } from "./turn/resume.js";
 import { authorizeRating, handleRating } from "./rating/rating.js";
 import { verifyAttachments } from "./guardrails/attachment-security.js";
@@ -284,7 +285,20 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
     abortOnDisconnect: true,
   });
 
-  return { handler, on: events.on.bind(events), off: events.off.bind(events) };
+  // The WhatsApp webhook is its own listener on its own fixed path, dispatched by path exactly as
+  // `createChatbotServer` does. It runs the same `runTurn` as the web handler, so a flow behaves
+  // the same on both. "cancel" is sent to the engine as "menu", its own way out of a question.
+  const whatsappHandler = config.whatsapp
+    ? createWhatsAppHandler({ whatsapp: config.whatsapp, store, events, runTurn, cancelText: "menu" })
+    : undefined;
+  const combined: RequestListener = whatsappHandler
+    ? (req, res) => {
+        const pathname = new URL(req.url ?? "/", "http://internal").pathname;
+        (pathname === WHATSAPP_WEBHOOK_PATH ? whatsappHandler : handler)(req, res);
+      }
+    : handler;
+
+  return { handler: combined, on: events.on.bind(events), off: events.off.bind(events) };
 }
 
 /**
@@ -306,6 +320,13 @@ function warnAboutConfig<TAuthUser>(config: GuidedServerConfig<TAuthUser>): void
       "[chatbot] Some guided nodes set requiresAuth but no verifyAuth is configured, so every visitor " +
         "is anonymous and those nodes will always show the login prompt.",
     );
+  }
+  // The same two checks `createChatbotServer` makes (`config/validate.ts` cannot be imported here).
+  if (config.whatsapp && !config.whatsapp.appSecret) {
+    console.error("[chatbot] whatsapp is configured but whatsapp.appSecret is missing: webhook signature verification cannot work without it.");
+  }
+  if (config.whatsapp && !config.whatsapp.verifyToken) {
+    console.error("[chatbot] whatsapp is configured but whatsapp.verifyToken is missing: Meta's webhook subscription check will always fail.");
   }
   if (!config.security?.allowedOrigins && process.env.NODE_ENV === "production") {
     console.error(

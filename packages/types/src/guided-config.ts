@@ -4,6 +4,7 @@ import type { VerifyAuth } from "./auth.js";
 import type { Store, TieredStoreOptions } from "./store.js";
 import type { SecurityConfig } from "./security.js";
 import type { GatewayConfig } from "./gateway.js";
+import type { WhatsAppConfig } from "./backend-config.js";
 
 /**
  * Every user-visible string the engine itself writes (as opposed to flow text the consumer
@@ -55,4 +56,11 @@ export interface GuidedServerConfig<TAuthUser = unknown> {
   strings?: Partial<GuidedStrings>;
   /** Idle expiry of conversation state, refreshed on every turn. Default 1800. */
   conversationTtlSeconds?: number;
+  /**
+   * Also answer on WhatsApp: the same flow, over Meta's webhook at `/webhooks/whatsapp`. This is
+   * the same config object `createChatbotServer` takes. Buttons and lists carry the options, and
+   * a typed reply or a file counts as the answer to the question being asked. No `storageAdaptor`
+   * is needed: a guided conversation's place is kept in the `Store`.
+   */
+  whatsapp?: WhatsAppConfig;
 }
