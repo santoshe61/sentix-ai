@@ -1,6 +1,6 @@
 {
   "name": "@sentix-ai/types",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Customer-facing plug-in contracts and config shapes — Tool, verifyAuth, Store, storageAdaptor, backend/widget config. Internal workspace package: bundled into sentix-ai at pack time, never published on its own.",
   "type": "module",
   "license": "Apache-2.0",
@@ -15,7 +15,7 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
-    "@sentix-ai/protocol": "0.0.1",
+    "@sentix-ai/protocol": "0.0.2",
     "ai": "^7.0.84",
     "zod": "^4.5.2"
   },
