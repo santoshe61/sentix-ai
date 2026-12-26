@@ -1,3 +1,5 @@
+import { knownSpanClasses, type RichTextClass } from "@sentix-ai/protocol";
+
 /**
  * Lightweight, zero-dependency Markdown-ish renderer for chat bubble text (see `CLAUDE.md` →
  * "## Code quality" — "almost no external dependencies", so a real Markdown parser library is
@@ -9,6 +11,10 @@
  *  - **Block** (`parseMessageMarkdown`): headings, ordered/unordered lists, GFM-style pipe
  *    tables, fenced code blocks, blockquotes, horizontal rules, and paragraphs — the shapes an
  *    LLM's own Markdown output actually uses (see `ui/FormattedText.tsx` for rendering).
+ * - **Spans** (`[text]{.red}`, `[Paid]{.badge .green}`): the one extension beyond Markdown, for
+ *   colour, muted text and badges. The allowed class names live in `@sentix-ai/protocol`
+ *   (`rich-text.ts`), shared with the server, which also cleans model output. Unknown classes
+ *   are dropped and their text kept; spans nest with bold/italic in both directions.
  * Deliberately a pure data transform (no Preact import here) so both layers can be unit tested
  * without a DOM/JSX runtime.
  */
@@ -17,10 +23,12 @@
  *  the marker that produced it. */
 export type FormatSegment =
   | { type: "text"; text: string }
-  | { type: "bold"; text: string }
-  | { type: "italic"; text: string }
-  | { type: "strike"; text: string }
-  | { type: "code"; text: string };
+  | { type: "bold"; text: string; children?: FormatSegment[] }
+  | { type: "italic"; text: string; children?: FormatSegment[] }
+  | { type: "strike"; text: string; children?: FormatSegment[] }
+  | { type: "code"; text: string }
+  /** A `[text]{.class}` span: only known classes, and `children` is its (possibly formatted) text. */
+  | { type: "span"; classes: RichTextClass[]; children: FormatSegment[] };
 
 /**
  * Matches exactly one inline marker pair per alternative, in priority order:
@@ -40,7 +48,17 @@ export type FormatSegment =
  * guard has nothing to protect against there.
  */
 const INLINE_PATTERN =
-  /(?<![A-Za-z0-9_])\*\*(?!\s)([^*\n]+?)(?<!\s)\*\*(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])_(?!\s)([^_\n]+?)(?<!\s)_(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])~(?!\s)([^~\n]+?)(?<!\s)~(?![A-Za-z0-9_])|`([^`\n]+?)`/g;
+  /(?<![A-Za-z0-9_])\*\*(?!\s)([^*\n]+?)(?<!\s)\*\*(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])_(?!\s)([^_\n]+?)(?<!\s)_(?![A-Za-z0-9_])|(?<![A-Za-z0-9_])~(?!\s)([^~\n]+?)(?<!\s)~(?![A-Za-z0-9_])|`([^`\n]+?)`|\[([^[\]\n]+?)\]\{((?:\s*\.[A-Za-z][\w-]*)+)\s*\}/g;
+
+/**
+ * The formatted content of a bold/italic/strike run, as a `children` property, or nothing when it
+ * is plain text. Lets a span sit inside bold (`**[x]{.red}**`) and the other way round, while a
+ * run without nesting keeps exactly the `{ type, text }` shape it always had.
+ */
+function nested(text: string): { children?: FormatSegment[] } {
+  const children = parseInlineSegments(text);
+  return children.length === 1 && children[0].type === "text" ? {} : { children };
+}
 
 /** Parses the inline markers within a single line (no newlines) into an ordered list of
  *  formatted/plain runs. Unmatched text between/around markers is preserved verbatim as
@@ -55,12 +73,19 @@ export function parseInlineSegments(line: string): FormatSegment[] {
     const index = match.index ?? 0;
     if (index > lastIndex) segments.push({ type: "text", text: line.slice(lastIndex, index) });
 
-    const [full, boldDouble, boldSingle, italic, strike, code] = match;
-    if (boldDouble !== undefined) segments.push({ type: "bold", text: boldDouble });
-    else if (boldSingle !== undefined) segments.push({ type: "bold", text: boldSingle });
-    else if (italic !== undefined) segments.push({ type: "italic", text: italic });
-    else if (strike !== undefined) segments.push({ type: "strike", text: strike });
+    const [full, boldDouble, boldSingle, italic, strike, code, spanText, spanClasses] = match;
+    if (boldDouble !== undefined) segments.push({ type: "bold", text: boldDouble, ...nested(boldDouble) });
+    else if (boldSingle !== undefined) segments.push({ type: "bold", text: boldSingle, ...nested(boldSingle) });
+    else if (italic !== undefined) segments.push({ type: "italic", text: italic, ...nested(italic) });
+    else if (strike !== undefined) segments.push({ type: "strike", text: strike, ...nested(strike) });
     else if (code !== undefined) segments.push({ type: "code", text: code });
+    else if (spanText !== undefined && spanClasses !== undefined) {
+      const classes = knownSpanClasses(spanClasses);
+      const children = parseInlineSegments(spanText);
+      // A span with no known class is only its text: the markup is dropped, the words kept.
+      if (classes.length === 0) segments.push(...children);
+      else segments.push({ type: "span", classes, children });
+    }
 
     lastIndex = index + full.length;
   }

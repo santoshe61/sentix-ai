@@ -14,7 +14,7 @@ This is the full feature list with how to configure each one. For the five-minut
 | **Not built** | Planned or promised somewhere, not in the package. |
 
 Everything is released as one npm package, [`sentix-ai`](https://www.npmjs.com/package/sentix-ai)
-(version 0.0.1 at the time of writing). The sections:
+(see the version badge in the README; each release is listed in `CHANGELOG.md`). The sections:
 
 1. [How the pieces fit](#1-how-the-pieces-fit)
 2. [Install and quick start](#2-install-and-quick-start)
@@ -309,7 +309,7 @@ On the widget set `features: { startOnOpen: true }` so the menu appears when the
 | `store` | Conversation state and turn lock. Pass a shared `Store` for several processes. |
 | `security` | Same as AI mode (`allowedOrigins`, `trustedProxy`, ...). |
 | `gateway` | Only `rateLimits` and `maxAttachmentRequestBytes` apply. |
-| `matchIntent` | Replace the built-in keyword matcher: `(text, candidates, ctx) => match`. An error counts as "no match". |
+| `matchIntent` | Replace the built-in keyword matcher: `(text, candidates, ctx) => match`. An error counts as "no match". See "Writing a `matchIntent`" below. |
 | `strings` | Override any text the engine writes itself (see below). |
 | `conversationTtlSeconds` | How long conversation state is kept. |
 
@@ -325,7 +325,11 @@ On the widget set `features: { startOnOpen: true }` so the menu appears when the
 | `end` | Final text, and `next` to go back (default: the start node). |
 | `handoff` | Reserved. The validator rejects it. |
 
-Any node can set `requiresAuth` (anonymous users get `flow.authRequired` instead) and `phrases`
+On guided nodes, `hint` is accepted by `message`, `end` (shown under the text), `attach` and `locate` (on the block), and by `ask` through `input.hint`; an action returns `hint` next to `messages`.
+
+Any node can set `requiresAuth` (anonymous users get `flow.authRequired` instead: `text`, `linkLabel`,
+`linkUrl`, plus optional `reshow` (default `true`; `false` = only the login link, no menu under it)
+and `newTab` (default `true`)) and `phrases`
 (extra keywords). An option can carry `set`, values merged into `ctx.fields` when chosen, which is
 how a runtime-built list tells the next node which item was picked. A node that sends the
 conversation to a place decided by code should list the possible nodes in `targets` so
@@ -346,13 +350,28 @@ the bot asks "Did you mean one of these?" with up to 3 entries. Tune with
 the user is asked to tap it. Plain greetings ("hi", "good morning", "namaste") get a friendly reply
 above the menu. All of this is covered in more detail in the README's guided mode section.
 
+### Writing a `matchIntent`
+
+`matchIntent(text, candidates, ctx)` may be sync or async. `candidates` are the options on screen plus
+the root-level entries, each `{ value, label, phrases }`; `ctx.nodeId` is the node the visitor is on.
+Return `null` for "nothing matches" (the flow's `onUnmatched` node is shown), or a match:
+
+| Field | Meaning |
+|---|---|
+| `value` | The winning candidate's `value`. |
+| `confidence` | 0 to 1. Reported only; apply your own threshold before returning. |
+| `method` | `"phrase"` or `"fuzzy"`, reported on the `guidedStep` event. |
+| `alternatives?` | Candidates that scored within a tie margin (include the winner). The engine then shows a "did you mean" list instead of picking one. |
+| `tentative?` | `true` for a best guess below your bar. The engine never routes to it: it asks "did you mean ...?" and the visitor taps. |
+
 ### Texts you can override (`strings`)
 
 `unmatched`, `disambiguate`, `suggest`, `greeting` (default `"{greeting}!"`), `actionFailed`,
 `busy`, `conversationMismatch`, `menuLabel`, `invalidAnswer`, `tooManyFiles`, `fileTooLarge`,
 `optionsLabel`, `confirmQuestion`. Built-in texts are English.
 
-Server events for guided mode: `guidedStep` (the node reached and how the input was read), plus
+Server events for guided mode: `guidedStep` (`{ conversationId, turnId, nodeId, matchedBy }`: the node reached
+and how the input was read, one of `selection`, `label`, `command`, `phrase`, `fuzzy` or `none`), plus
 `turnDone` and `rating`.
 
 ---
@@ -767,7 +786,7 @@ const chatbot = new window.Chatbot({
 | `identity` | `name` (required), `description`, `avatar` | | Shown in the header. |
 | `connection` | `apiUrl` (required) | | Backend base URL. Empty shows a "not set up" notice. |
 | `appearance` | `theme` | | `"light"`, `"dark"`, `"auto"`. |
-| | `primaryColor` | | Accent color (set in JavaScript; no CSS variable yet). |
+| | `primaryColor` | | Accent color (set in JavaScript; no CSS variable yet). Other colours: see Theming below. |
 | | `position` | | `"bottom-right"` or `"bottom-left"`. |
 | | `mode` | `"floating"` | `"floating"` (popup) or `"embedded"` (fills a container). |
 | | `autoInit` | `true` | Initialize on construction. Set `false` to call `init()` yourself. |
@@ -827,20 +846,75 @@ The widget's rating stays in the browser as a `RatingEvent`. It does not post to
 - It detects automatically whether the backend holds history, and carries the signed transcript
   itself when it does not.
 
+### Rich text in messages
+
+Replies (from the model or a guided flow) are light Markdown plus one span. The model is told this
+grammar in its system prompt, and the server removes anything outside it before a client sees it.
+
+| Write | You get |
+|---|---|
+| `**bold**`, `_italic_`, `~strike~`, `` `code` `` | The usual marks. |
+| `# H1`, `## H2`, `### H3` | Three heading sizes (`####` and deeper draw as H3). |
+| `[text]{.muted}` | Muted text. |
+| `[text]{.red}`, `{.green}`, `{.blue}` | Coloured text. |
+| `[text]{.badge}` | A small pill. Combine for a coloured one: `[Paid]{.badge .green}`. |
+
+Lists, tables, fenced code and `>` quotes work as before. Spans nest with bold and italic in either
+direction. The rules are "render safely, never fail": a class not in the list is dropped and its
+words kept, a malformed span is plain text, and raw HTML is never interpreted. Question labels,
+hints and agent bubbles all use it; option labels do not. WhatsApp has no colour: `**x**` becomes
+`*x*`, headings become bold lines, `.muted` becomes italic and other spans become their words. The
+allowed classes live in one place, `RICH_TEXT_CLASSES` in `@sentix-ai/protocol`.
+
+### Theming (CSS variables)
+
+The widget reads its colours and sizes from CSS variables on `.cb-root`. Override any of them from
+your page; the defaults are declared inside `:where()`, so a plain `.cb-root { ... }` rule wins
+whatever the load order. To theme only dark mode, use `.cb-root.cb-dark { ... }`.
+
+```css
+.cb-root {
+  --sentix-color-red: #c0392b;
+  --sentix-badge-radius: 4px;
+}
+```
+
+| Variable | Default (light) | Used for |
+|---|---|---|
+| `--sentix-bg`, `--sentix-surface`, `--sentix-surface-muted` | warm greys | window, cards, muted fills |
+| `--sentix-text`, `--sentix-text-muted`, `--sentix-border` | | text, secondary text, lines |
+| `--sentix-error` | `oklch(58% 0.19 27)` | form and file errors, the token counter |
+| `--sentix-color-muted` | `var(--sentix-text-muted)` | `[x]{.muted}` |
+| `--sentix-color-red`, `--sentix-color-green`, `--sentix-color-blue` | `oklch(55% 0.2 27)`, `oklch(50% 0.15 150)`, `oklch(52% 0.17 255)` | `[x]{.red}` and so on (lighter in dark mode) |
+| `--sentix-badge-bg`, `--sentix-badge-radius` | 14% tint of the text colour, `999px` | `[x]{.badge}`; `--sentix-badge-fg` (not set) is the text colour of a plain badge; a colour class such as `.green` on the badge wins |
+| `--sentix-h1-size`, `--sentix-h2-size`, `--sentix-h3-size` | `1.35em`, `1.2em`, `1.05em` | `#`, `##`, `###` |
+| `--sentix-hint-color`, `--sentix-hint-size` | `var(--sentix-text-muted)`, `10.5px` | the muted `hint` lines |
+
+The older `--cb-*` names (`--cb-bg`, `--cb-text`, ...) were renamed to `--sentix-*` with no alias.
+`primaryColor` is still set in JavaScript.
+
+The rich-text classes the widget draws are `cb-md-muted`, `cb-md-red`, `cb-md-green`, `cb-md-blue`, `cb-md-badge` and
+`cb-md-h1` to `cb-md-h3`, and the hint lines use `cb-card-hint` and `cb-bubble-hint`. Prefer the variables above;
+these class names are there for a rule the variables cannot express.
+
 ---
 
 ## 14. Rich UI blocks
+
+A `defaultValue` on `text_input` and `options` pre-fills the answer: the visitor can edit it or send it as is. The default must pass the block's own `validations` (pattern, length, range, input type; a multiple choice may not start with more picks than `validations.max`), otherwise the block is refused. A single-choice `"list"` card with a default highlights it and adds a **Confirm (label)** button. On WhatsApp (no pre-filled boxes) the question says `Suggested: ...  Reply ok to use it.`, `ok` sends the default, and a Flow field gets it as `init-value`. The model is told to fill a suggested answer from what it already knows and never to invent one.
+
+Every question block takes an optional `hint`: a muted second line under its label (guidance, an example, why it is asked); inline rich text works (`**bold**`, `[x]{.red}`), headings and lists do not. A `text` event takes one too (`{ type: "text", content, hint? }`), drawn muted under the bubble. A hint is display-only: it is not part of the signed history, and the model sees it only as a note in the "asked the visitor" line. WhatsApp sends it as its own line (Flow field hints are not sent).
 
 Blocks are how the bot asks structured questions. Tools emit them ([section 4.2](#42-asking-the-user-something-from-a-tool)),
 and guided nodes produce them for you.
 
 | Kind | Fields | Rendered as |
 |---|---|---|
-| `text_input` | `label`, `placeholder?`, `inputType?` (`text`, `multiline`, `number`, `date`, `month`, `week`, `time`, `range`, `email`, `tel`, `mobile`, `url`), `required?`, `defaultValue?`, `validations?` | An input; Submit stays disabled until the answer passes |
-| `options` | `label`, `options[] { label, value, description? }`, `multiple?`, `display?` (`"list"` or `"select"`), `searchable?`, `required?`, `defaultValue?`, `validations?` | `"list"`: tap buttons (radio/checkbox style with `multiple`); `description` shows as a muted second line. `"select"`: a dropdown with its own Submit; `searchable` makes it a combobox, and `multiple` shows removable pills |
-| `attachment_request` | `label`, `accept` (`"image"`, `"pdf"`, `"text"`, `"audio"`, `"video"`, `"any"` or a MIME list), `multiple?`, `required?`, `validations?`, `combine?` | A file picker card |
-| `location_request` | `label`, `required?` | A card with "Share my location" (the browser's geolocation), then "Send location"; a typed-address field if the browser cannot give a position; "Skip" when optional. The answer is `message.location` |
-| `form` | `label`, `fields?` (1 to 30 `text_input` or `options` blocks, each with a unique identifier `key`), `flowId?`, `cta?`, `required?`. At least one of `fields` and `flowId` | One card with every field and a single Submit (disabled until all pass); a form with only a `flowId` is WhatsApp-only. The answers are `message.form` |
+| `text_input` | `label`, `hint?`, `placeholder?`, `inputType?` (`text`, `multiline`, `number`, `date`, `month`, `week`, `time`, `range`, `email`, `tel`, `mobile`, `url`), `required?`, `defaultValue?`, `validations?` | An input; Submit stays disabled until the answer passes |
+| `options` | `label`, `hint?`, `options[] { label, value, description? }`, `multiple?`, `display?` (`"list"` or `"select"`), `searchable?`, `required?`, `defaultValue?`, `validations?` | `"list"`: tap buttons (radio/checkbox style with `multiple`); `description` shows as a muted second line. `"select"`: a dropdown with its own Submit; `searchable` makes it a combobox, and `multiple` shows removable pills |
+| `attachment_request` | `label`, `hint?`, `accept` (`"image"`, `"pdf"`, `"text"`, `"audio"`, `"video"`, `"any"` or a MIME list), `multiple?`, `required?`, `validations?`, `combine?` | A file picker card |
+| `location_request` | `label`, `hint?`, `required?` | A card with "Share my location" (the browser's geolocation), then "Send location"; a typed-address field if the browser cannot give a position; "Skip" when optional. The answer is `message.location` |
+| `form` | `label`, `hint?`, `fields?` (1 to 30 `text_input` or `options` blocks, each with a unique identifier `key`), `flowId?`, `cta?`, `required?`. At least one of `fields` and `flowId` | One card with every field and a single Submit (disabled until all pass); a form with only a `flowId` is WhatsApp-only. The answers are `message.form` |
 | `link_button` | `label`, `url`, `newTab?`, `display?` (`"button"` or `"text"`) | A button or a text link; only `https:` and same-origin URLs open |
 | `download_artifact` | `filename`, `mimeType`, `size`, `url` | A download card |
 | `request_original_attachment` | `attachmentId` | Internal: asks the widget to resend an original |
@@ -879,6 +953,30 @@ and the stored history as one line, `Submitted form: email: me@example.com; plan
 flattened to one line. Personal data, like a location: no server event or audit record carries it.
 
 ---
+
+### Protocol helpers (`sentix-ai/protocol`)
+
+The same pure functions the widget and the server use are exported, so your own code (a custom
+channel adapter, a `matchIntent`, a test) reads questions and answers the way they do. None needs
+a setup call.
+
+| Export | What it does |
+|---|---|
+| `isUiBlock(value)` | The shape check every block passes (tool output, guided node, form field): known `kind`s, field types, `hint`, `defaultValue` rules. |
+| `validateAnswer(block, value)` | Checks an answer against its question's `required` and `validations`. Returns `null` when it passes, otherwise `{ code, message }`. |
+| `effectiveTextValidations(inputType, validations?)` | The rules a `text_input` really enforces: the built-in pattern for `email`, `mobile` and `tel` merged under your own keys. |
+| `DEFAULT_EMAIL_PATTERN`, `DEFAULT_MOBILE_PATTERN`, `DEFAULT_TEL_NUMBER_PATTERN`, `TEL_CODE_PATTERN` | Those built-in patterns, for reuse or to override with `validations.pattern`. |
+| `MAX_ANSWER_LENGTH` | Longest text answer a pattern is run against (10,000 characters). |
+| `isLocationAnswer(value)`, `isFormAnswer(value)` | Shape guards for `message.location` and `message.form`. |
+| `acceptToMimePatterns(accept)`, `mimeMatchesAccept(accept, mime)`, `describeAccept(accept)` | Read an `attachment_request.accept` value: MIME patterns, a yes/no for a file, and plain words ("photos"). |
+| `normalizeRichText(text)`, `stripRichText(text)`, `richTextToWhatsApp(text)` | Drop unknown span classes, remove span markup, or downgrade to WhatsApp marks (see "Rich text in messages"). |
+| `RICH_TEXT_CLASSES`, `RICH_TEXT_PROMPT` | The allowed span classes, and the instruction text the system prompt gives the model. |
+| `estimateTokens(text)` | The rough token count the widget's input counter and the server's `maxUserInputTokens` check share. |
+| `PROTOCOL_VERSION` | The Chat Protocol version, separate from the npm version; changes inside one range are additive. |
+| `GUIDED_START_VALUE` | The reserved `selection.value` (`"__start__"`) a widget sends with `startOnOpen` to open a guided conversation. |
+
+`encodeHandshake`, `decodeHandshake` and `isVerifiedHistoryEntry` are exported too but are
+internal plumbing (the masked `GET /handshake` body and the signed-history check); you do not call them.
 
 ## 15. Observability events
 

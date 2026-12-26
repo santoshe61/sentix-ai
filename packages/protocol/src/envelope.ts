@@ -7,6 +7,12 @@ export interface TextEvent {
   type: "text";
   content: string;
   /**
+   * Optional muted second line shown with the message (guidance, an example, a caveat). Plain
+   * text and display-only: it is not part of the conversation history the model sees and not
+   * covered by `signed`. Text-only channels send it as its own line under the message.
+   */
+  hint?: string;
+  /**
    * Present only in client-held-history mode (no `storageAdaptor` configured — see
    * the design doc → "## Decision: who holds conversation history across turns") — the
    * signed envelope for this exact message. The client must hold this verbatim and resend it as

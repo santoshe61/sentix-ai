@@ -177,6 +177,18 @@ function textComponents(field: TextInputBlock & { key: string }): { components: 
   };
 }
 
+/** The option ids a choice field starts with: its `defaultValue`, limited to values it offers. */
+function initialChoices(field: OptionsBlock): string[] {
+  const wanted = field.defaultValue === undefined ? [] : [field.defaultValue].flat();
+  return wanted.filter((value) => field.options.some((o) => o.value === value));
+}
+
+/** `init-value` for a single-choice component (a dropdown or radio buttons), or nothing. */
+function initialChoice(field: OptionsBlock): { "init-value"?: string } {
+  const [first] = initialChoices(field);
+  return first === undefined ? {} : { "init-value": first };
+}
+
 /** Flow components for an `options` field. */
 function optionsComponents(field: OptionsBlock & { key: string }): { components: FlowComponent[] } | { reason: string } {
   const required = field.required !== false;
@@ -198,6 +210,7 @@ function optionsComponents(field: OptionsBlock & { key: string }): { components:
         label,
         required,
         "data-source": dataSource,
+        ...(initialChoices(field).length > 0 ? { "init-value": initialChoices(field) } : {}),
         ...(min !== undefined ? { "min-selected-items": min } : {}),
         ...(max !== undefined ? { "max-selected-items": max } : {}),
       })),
@@ -209,11 +222,11 @@ function optionsComponents(field: OptionsBlock & { key: string }): { components:
   if (field.display === "select" || count > RADIO_OPTIONS_MAX_SHOWN) {
     if (count > DROPDOWN_OPTIONS_MAX) return { reason: `a dropdown shows at most ${DROPDOWN_OPTIONS_MAX} options (this one has ${count})` };
     return {
-      components: withLabel(field.label, LABEL_MAX.input, (label) => ({ type: "Dropdown", name: field.key, label, required, "data-source": dataSource })),
+      components: withLabel(field.label, LABEL_MAX.input, (label) => ({ type: "Dropdown", name: field.key, label, required, "data-source": dataSource, ...initialChoice(field) })),
     };
   }
   return {
-    components: withLabel(field.label, LABEL_MAX.choice, (label) => ({ type: "RadioButtonsGroup", name: field.key, label, required, "data-source": dataSource })),
+    components: withLabel(field.label, LABEL_MAX.choice, (label) => ({ type: "RadioButtonsGroup", name: field.key, label, required, "data-source": dataSource, ...initialChoice(field) })),
   };
 }
 
@@ -229,7 +242,7 @@ function optionsComponents(field: OptionsBlock & { key: string }): { components:
 export function formFallbackText(block: FormBlock): string {
   const questions = (block.fields ?? []).map((f) => `- ${f.label}`);
   const exit = block.required === false ? `Optional: reply ${WHATSAPP_WORDS.skipWord} to skip, or ${WHATSAPP_WORDS.cancelWord} to stop.` : `Reply ${WHATSAPP_WORDS.cancelWord} to stop.`;
-  return [block.label, ...questions, "Please answer in one message.", exit].join("\n");
+  return [block.label, ...(block.hint ? [block.hint] : []), ...questions, "Please answer in one message.", exit].join("\n");
 }
 
 /** A short stable key for a Flow JSON text: the same form always maps to the same Flow, so the

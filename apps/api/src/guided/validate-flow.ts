@@ -24,7 +24,9 @@ export class GuidedFlowError extends Error {
  *  - a node with no way forward: a `message` node with a static, empty option list;
  *  - duplicate option labels or values within one node, compared case-insensitively because a
  *    tapped option comes back as its label (a duplicate label would be ambiguous);
- *  - `requiresAuth` used while `flow.authRequired` is missing;
+ *  - `hint` (optional muted line) on a node or an `ask` input that is not a string;
+ *  - `requiresAuth` used while `flow.authRequired` is missing, and `authRequired` itself: `reshow` /
+ *    `newTab` must be booleans and the login link must be a valid `link_button`;
  *  - the shared input keys, checked with the protocol's own `isUiBlock` so a flow can never hold a
  *    block the widget or gateway would refuse: `display`, `searchable` (only with `display:
  *    "select"`), `required`, `defaultValue` (must be an offered value), `validations` (typed keys,
@@ -74,6 +76,12 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
     }
     const declaresTargets = Array.isArray(node.targets);
 
+    // `hint` (message, end, attach, locate) is a plain muted line; anything but a string would
+    // reach the widget as a broken card. (`ask` carries it in `input.hint`, checked as a block.)
+    if ((node as { hint?: unknown }).hint !== undefined && typeof (node as { hint?: unknown }).hint !== "string") {
+      problems.push(`Node "${id}": hint must be a string.`);
+    }
+
     switch (node.kind) {
       case "message": {
         if (node.display !== undefined && node.display !== "list" && node.display !== "select") {
@@ -114,7 +122,7 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
       case "attach":
         if (!declaresTargets) hasDynamicEdges = true; // onFiles may return ActionResult.next
         if (node.skip) checkNext(id, "skip.next", node.skip.next);
-        checkBlock(id, "file request", { kind: "attachment_request", label: node.prompt, accept: node.accept, multiple: node.multiple, required: node.required, validations: node.validations }, problems);
+        checkBlock(id, "file request", { kind: "attachment_request", label: node.prompt, accept: node.accept, multiple: node.multiple, required: node.required, validations: node.validations, hint: node.hint }, problems);
         for (const legacy of ["maxFiles", "maxSizeMB"]) {
           if ((node as unknown as Record<string, unknown>)[legacy] !== undefined) {
             problems.push(`Node "${id}": "${legacy}" was removed, use validations.${legacy === "maxFiles" ? "max" : "maxSizeMB"}.`);
@@ -125,7 +133,7 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
         if (!node.save) problems.push(`Node "${id}": a locate node needs a non-empty "save" key.`);
         checkNext(id, "next", node.next);
         // The block it shows is a `location_request`: the protocol's guard checks `required`.
-        checkBlock(id, "location request", { kind: "location_request", label: typeof node.prompt === "string" ? node.prompt : id, required: node.required }, problems);
+        checkBlock(id, "location request", { kind: "location_request", label: typeof node.prompt === "string" ? node.prompt : id, required: node.required, hint: node.hint }, problems);
         break;
       case "action":
         if (!declaresTargets) hasDynamicEdges = true; // run may return ActionResult.next / options
@@ -145,6 +153,22 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
 
   if (needsAuthText && !flow.authRequired) {
     problems.push(`Some nodes set requiresAuth but flow.authRequired (text, linkLabel, linkUrl) is missing.`);
+  }
+
+  if (flow.authRequired) {
+    const auth = flow.authRequired;
+    // `reshow` and `newTab` are plain on/off switches; a string like "false" would be truthy.
+    for (const key of ["reshow", "newTab"] as const) {
+      if (auth[key] !== undefined && typeof auth[key] !== "boolean") {
+        problems.push(`flow.authRequired.${key} must be a boolean when set.`);
+      }
+    }
+    // The login link goes through the same guard as every other block, so an unsafe or empty URL
+    // is caught here instead of being refused (and dropped) at runtime.
+    const link = { kind: "link_button", label: auth.linkLabel, url: auth.linkUrl };
+    if (!isUiBlock(link)) {
+      problems.push(`flow.authRequired needs a non-empty text label (linkLabel) and url (linkUrl).`);
+    }
   }
 
   if (!hasDynamicEdges && has(flow.start)) {

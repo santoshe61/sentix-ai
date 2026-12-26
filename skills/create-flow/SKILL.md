@@ -24,7 +24,8 @@ caller wants free-form answers or tool calling, that is `createChatbotServer`, n
    `{ latitude, longitude }` in `ctx.fields`), or something to run against the caller's own system
    (`action`)?
 3. **Which branches need a login?** (`requiresAuth: true`.) If any, the flow needs
-   `authRequired: { text, linkLabel, linkUrl }`, and the deployment needs a `verifyAuth` that
+   `authRequired: { text, linkLabel, linkUrl }` (optional `reshow: false` = login link only, no menu
+   under it; `newTab: false` = same tab), and the deployment needs a `verifyAuth` that
    returns a user with a stable `id`. Anonymous visitors are allowed everywhere else.
 4. **Lists built at runtime?** (a user's orders, appointments, ...) These come from an `action`
    returning `options`, each with `set: { someId }` so the next node knows which one was picked.
@@ -39,7 +40,15 @@ caller wants free-form answers or tool calling, that is `createChatbotServer`, n
    For a pick from a long list, use a `message` node with `display: "select"` (and `searchable`);
    for several picks, `multiple: true` with `save` and `next`. Upload limits go in
    `validations: { min, max, maxSizeMB }` (there is no `maxFiles` any more).
-7. **Where the file should go.** Default suggestion: `flows/<name>.ts` in the calling project.
+   Also ask: does any question deserve a muted `hint` line (an example, why it is asked), and can an
+   answer be prefilled (`defaultValue`, which must pass the same `validations`; a single-choice
+   `message` with one gets a Confirm button)? `hint` is accepted on `message`, `end`, `attach`, `locate`,
+   `ask` (as `input.hint`) and `ActionResult`.
+7. **Text style.** Message text is Markdown plus `[text]{.class}` spans (`muted`, `red`, `green`,
+   `blue`, `badge`, combinable, e.g. `[Paid]{.badge .green}`) and `#`/`##`/`###` headings. Use colour
+   only where it carries meaning; never write HTML or other classes (they are dropped). Details:
+   FEATURES.md "Rich text in messages".
+8. **Where the file should go.** Default suggestion: `flows/<name>.ts` in the calling project.
 
 ## What to generate
 

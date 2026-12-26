@@ -1,5 +1,6 @@
 import {
   describeAccept,
+  richTextToWhatsApp,
   mimeMatchesAccept,
   type AttachmentRequestBlock,
   type FormAnswer,
@@ -29,6 +30,7 @@ export const GRAPH_API_VERSION = "v20.0";
 /** The fixed words WhatsApp messages use. Exported so tests and docs quote the real text. */
 export const WHATSAPP_WORDS = {
   skipWord: "skip",
+  acceptWord: "ok",
   cancelWord: "cancel",
   cancelled: "Okay, I've cancelled that.",
   noFilesNow: "I can't take files right now.",
@@ -75,8 +77,21 @@ export function presentOptions(block: OptionsBlock): OptionsPresentation {
 }
 
 /**
- * The numbered text of an options question: the label, one "1. Option" line per option (with its
- * description in brackets), and how to answer.
+ * A question's label with its optional muted `hint` on the line below. WhatsApp has no muted
+ * style, so the hint is simply its own line.
+ *
+ * @param label - The question's label.
+ * @param hint - The block's optional `hint`.
+ * @returns `label`, or `label`, a newline and `hint`.
+ */
+export function withHint(label: string, hint?: string): string {
+  // Colours, badges and headings do not exist on WhatsApp: the markup is turned into its marks.
+  return richTextToWhatsApp(hint ? `${label}\n${hint}` : label);
+}
+
+/**
+ * The numbered text of an options question: the label (with its optional `hint` under it), one
+ * "1. Option" line per option (with its description in brackets), and how to answer.
  *
  * @param block - The options question.
  * @returns The message body.
@@ -85,7 +100,8 @@ export function numberedOptionsText(block: OptionsBlock): string {
   const lines = block.options.map((option, index) => `${index + 1}. ${option.label}${option.description ? ` (${option.description})` : ""}`);
   const howTo = block.multiple ? "Reply with the numbers, for example 1, 3." : "Reply with a number.";
   const optional = block.required === false ? ` Or reply ${WHATSAPP_WORDS.skipWord}.` : "";
-  return `${block.label}\n${lines.join("\n")}\n${howTo}${optional}`;
+  const prefilled = defaultNote(block);
+  return `${withHint(block.label, block.hint)}\n${lines.join("\n")}\n${howTo}${prefilled ? ` ${prefilled}` : ""}${optional}`;
 }
 
 /**
@@ -96,11 +112,32 @@ export function numberedOptionsText(block: OptionsBlock): string {
  * @returns The message body.
  */
 export function textInputText(block: TextInputBlock): string {
-  const parts: string[] = [block.label];
+  const parts: string[] = [withHint(block.label, block.hint)];
   const format = describeTextFormat(block);
   if (format) parts.push(format);
+  const prefilled = defaultNote(block);
+  if (prefilled) parts.push(prefilled);
   parts.push(exitHint(block.required !== false));
   return parts.join("\n");
+}
+
+/**
+ * The prefilled answer of a question, as a sentence, or `undefined` when it has none. Text
+ * channels cannot pre-fill a box, so the visitor is told the suggested answer and that replying
+ * `ok` accepts it (see `interpretReply`).
+ *
+ * @param block - A `text_input` or `options` question.
+ * @returns For example `Suggested: 560001. Reply ok to use it.`
+ */
+export function defaultNote(block: TextInputBlock | OptionsBlock): string | undefined {
+  const value = block.defaultValue;
+  if (value === undefined || value === "") return undefined;
+  // A choice is shown by its labels, not by the values the server uses.
+  const shown =
+    block.kind === "text_input"
+      ? String(value)
+      : [value].flat().map((v) => block.options.find((o) => o.value === v)?.label ?? v).join(", ");
+  return shown === "" ? undefined : `Suggested: ${shown}. Reply ${WHATSAPP_WORDS.acceptWord} to use it.`;
 }
 
 /**
@@ -111,7 +148,7 @@ export function textInputText(block: TextInputBlock): string {
  * @returns The message body.
  */
 export function attachmentRequestText(block: AttachmentRequestBlock): string {
-  const parts: string[] = [block.label];
+  const parts: string[] = [withHint(block.label, block.hint)];
   const limits: string[] = [`Send ${describeAccept(block.accept)}`];
   const maxSizeMB = block.validations?.maxSizeMB;
   if (maxSizeMB !== undefined) limits.push(`up to ${maxSizeMB} MB`);
@@ -130,7 +167,7 @@ export function attachmentRequestText(block: AttachmentRequestBlock): string {
  * @returns The message body.
  */
 export function locationRequestText(block: LocationRequestBlock): string {
-  return `${block.label}\n${exitHint(block.required !== false)}`;
+  return `${withHint(block.label, block.hint)}\n${exitHint(block.required !== false)}`;
 }
 
 /** "Reply cancel to stop." or "Optional: reply skip to skip, or cancel to stop." */
@@ -266,6 +303,18 @@ export function interpretReply(input: ReplyInput, pending: QuestionBlock | undef
 
   if (word === WHATSAPP_WORDS.cancelWord) return { kind: "cancel" };
   if (word === WHATSAPP_WORDS.skipWord && pending.required === false) return { kind: "turn", content: "", answer: true };
+
+  // `ok` takes the suggested answer of a question that has one. Anything else typed is the answer.
+  if (word === WHATSAPP_WORDS.acceptWord) {
+    if (pending.kind === "text_input" && pending.defaultValue !== undefined && pending.defaultValue !== "") {
+      return { kind: "turn", content: String(pending.defaultValue), answer: true };
+    }
+    if (pending.kind === "options" && pending.defaultValue !== undefined && pending.defaultValue.length > 0) {
+      const values = [pending.defaultValue].flat();
+      const labels = values.map((v) => pending.options.find((o) => o.value === v)?.label ?? v);
+      return { kind: "turn", content: labels.join(", "), selection: { value: pending.multiple ? values : values[0] }, answer: true };
+    }
+  }
 
   switch (pending.kind) {
     case "text_input":

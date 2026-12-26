@@ -1,3 +1,4 @@
+import { validateAnswer } from "./validate-answer.js";
 /**
  * Deliberately generic, not enumerated to the field level. "Ask for a pincode" or "ask for
  * gender" are instances of TextInputBlock/OptionsBlock, never first-class schema entries —
@@ -41,6 +42,9 @@ export interface Validations {
 export interface TextInputBlock {
   kind: "text_input";
   label: string;
+  /** Optional muted second line under the label: guidance, an example or why it is asked. Plain
+   *  text; the widget draws it smaller and muted, text-only channels append it as its own line. */
+  hint?: string;
   placeholder?: string;
   /**
    * Rendering/keyboard hint only — never a server-side validation guarantee, the same way HTML
@@ -74,6 +78,9 @@ export interface TextInputBlock {
 export interface OptionsBlock {
   kind: "options";
   label: string;
+  /** Optional muted second line under the label: guidance, an example or why it is asked. Plain
+   *  text; the widget draws it smaller and muted, text-only channels append it as its own line. */
+  hint?: string;
   options: Array<{
     label: string;
     value: string;
@@ -136,6 +143,9 @@ export interface ImageCombineOptions {
 export interface AttachmentRequestBlock {
   kind: "attachment_request";
   label: string;
+  /** Optional muted second line under the label: guidance, an example or why it is asked. Plain
+   *  text; the widget draws it smaller and muted, text-only channels append it as its own line. */
+  hint?: string;
   accept: AttachmentAccept;
   /** Lets the user pick more than one file. Without it exactly one file is accepted. */
   multiple?: boolean;
@@ -192,6 +202,9 @@ export interface LocationRequestBlock {
   kind: "location_request";
   /** What the question says, e.g. "Where should we deliver?". */
   label: string;
+  /** Optional muted second line under the question: guidance, an example or why it is asked. Plain
+   *  text; the widget draws it smaller and muted, text-only channels append it as its own line. */
+  hint?: string;
   /** Whether a location must be shared before Submit is enabled (and before a server accepts it).
    *  Default `true`; `false` lets the user skip. */
   required?: boolean;
@@ -237,6 +250,9 @@ export interface FormBlock {
   /** What the form is for, e.g. "Book a visit". Shown above the form, and on WhatsApp as the
    *  message that carries the "Fill in" button. */
   label: string;
+  /** Optional muted second line under the form title: guidance, an example or why it is asked. Plain
+   *  text; the widget draws it smaller and muted, text-only channels append it as its own line. */
+  hint?: string;
   /** The questions, each with its own `key`. At least one of `fields` and `flowId` is needed. */
   fields?: FormField[];
   /** Id of a Flow published in your own Meta account. Used as is; the answers come back unchecked. */
@@ -374,6 +390,20 @@ function isValidationsShape(value: unknown): boolean {
   );
 }
 
+/** True for a non-null, non-array object. */
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
+/** Block kinds that carry the optional muted `hint` line. */
+const HINT_BLOCK_KINDS: ReadonlySet<string> = new Set([
+  "text_input",
+  "options",
+  "attachment_request",
+  "location_request",
+  "form",
+]);
+
 /**
  * Runtime shape guard for a `UiBlock` value, used by the Execution/Security Gateway
  * (`apps/api/src/gateway/execution-gateway.ts`'s `extractUiBlock`) as the enforcement point for
@@ -397,17 +427,27 @@ export function isUiBlock(value: unknown): value is UiBlock {
   if (!KNOWN_UI_BLOCK_KINDS.has(kind)) return true;
 
   const v = value as Record<string, unknown>;
+  // `hint` is optional on every question block, but when present it must be a string.
+  if (HINT_BLOCK_KINDS.has(kind) && v.hint !== undefined && typeof v.hint !== "string") return false;
   switch (kind) {
-    case "text_input":
-      return (
+    case "text_input": {
+      const shapeOk =
         typeof v.label === "string" &&
         // The flat rule fields moved into `validations`. Refusing them (instead of silently
         // ignoring them) tells a tool author who has not migrated that the rule is not applied.
         !hasAnyKey(v, LEGACY_TEXT_INPUT_KEYS) &&
         isOptionalBoolean(v.required) &&
         (v.defaultValue === undefined || typeof v.defaultValue === "string" || typeof v.defaultValue === "number") &&
-        isValidationsShape(v.validations)
-      );
+        isValidationsShape(v.validations);
+      if (!shapeOk) return false;
+      // A prefilled answer is shown as if the visitor had typed it, so it has to pass the block's
+      // own rules (pattern, length, range, input type). A default that fails would put an
+      // already-invalid value in the box. A blank default is just "no default". `required` is
+      // forced on so only the value itself is judged.
+      const prefill = v.defaultValue;
+      if (prefill === undefined || (typeof prefill === "string" && prefill.trim() === "")) return true;
+      return validateAnswer({ ...(v as unknown as TextInputBlock), required: true }, prefill) === null;
+    }
     case "options": {
       const optionValues: string[] = [];
       const optionsOk =
@@ -439,8 +479,17 @@ export function isUiBlock(value: unknown): value is UiBlock {
         (typeof defaults === "string" && optionValues.includes(defaults)) ||
         (Array.isArray(defaults) && defaults.every((d) => typeof d === "string" && optionValues.includes(d)));
 
+      // A single-choice block holds one value, and a `multiple` one cannot start with more picks
+      // than its own `validations.max` allows (fewer than `min` is fine: the visitor adds more).
+      const prefillCount = Array.isArray(defaults) ? defaults.length : 0;
+      const prefillShapeOk =
+        v.multiple === true
+          ? !(isRecord(v.validations) && v.validations.max !== undefined && prefillCount > Number(v.validations.max))
+          : !Array.isArray(defaults);
+
       return (
         defaultOk &&
+        prefillShapeOk &&
         isOptionalBoolean(v.multiple) &&
         isOptionalBoolean(v.searchable) &&
         isOptionalBoolean(v.required) &&
