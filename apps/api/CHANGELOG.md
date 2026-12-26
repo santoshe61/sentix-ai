@@ -1,5 +1,19 @@
 # sentix-ai
 
+## 0.1.0
+
+### Minor Changes
+
+- 90c468e: Guided flows: `authRequired` gains `reshow` (set `false` to show only the login link instead of drawing the menu again under it) and `newTab` (set `false` to open the login page in the same tab). Defaults keep the previous behaviour.
+- 90c468e: New optional `hint`: a muted second line under any question block (text input, options, file, location, form and each form field) and on `text` events. Guided flows take it on `message`, `end`, `attach`, `locate` nodes, `ask` `input` and `ActionResult`. Display-only; WhatsApp sends it as its own line.
+- 90c468e: Prefilled answers are checked and easier to accept: a `defaultValue` that fails the block's own `validations` is now refused, a single-choice list with a default gets a Confirm button, WhatsApp names the suggestion (reply `ok` to accept; Flow choices get `init-value`), and the model is told to prefill from what it already knows.
+- 90c468e: Rich text in messages: light Markdown plus a `[text]{.class}` span (`muted`, `red`, `green`, `blue`, `badge`, combinable), H1 to H3 headings, taught to the model in the system prompt, cleaned on the server and turned into WhatsApp marks. Colours, badge, heading sizes and hint style are documented CSS variables. **Breaking for custom CSS:** the widget's CSS variables `--cb-*` are renamed to `--sentix-*` (no alias), and a host `.cb-root { ... }` override now wins whatever the load order.
+
+### Patch Changes
+
+- @sentix-ai/protocol@0.1.0
+  - @sentix-ai/types@0.1.0
+
 ## 0.0.2
 
 ### Patch Changes
