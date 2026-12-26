@@ -10,6 +10,8 @@ import {
   type TextInputBlock,
 } from "@sentix-ai/protocol";
 import { CheckIcon } from "./icons.js";
+import { InlineText } from "./FormattedText.js";
+import { CardHint } from "./CardHint.js";
 
 /**
  * The `form` block: several questions in one card with a single Submit.
@@ -104,7 +106,8 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
   if (fields.length === 0) {
     return (
       <div class="cb-card">
-        <div class="cb-card-label">{block.label}</div>
+        <div class="cb-card-label"><InlineText text={block.label} /></div>
+        <CardHint hint={block.hint} />
         <div class="cb-form-note">{text("formWhatsAppOnly")}</div>
       </div>
     );
@@ -113,7 +116,7 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
   if (locked) {
     return (
       <div class="cb-card">
-        <div class="cb-card-label">{block.label}</div>
+        <div class="cb-card-label"><InlineText text={block.label} /></div>
         {answer ? (
           <div class="cb-form-answers">
             {fields.map((field) => (
@@ -251,7 +254,8 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
 
   return (
     <div class="cb-card">
-      <div class="cb-card-label">{block.label}</div>
+      <div class="cb-card-label"><InlineText text={block.label} /></div>
+      <CardHint hint={block.hint} />
       <form
         class="cb-form"
         // The fields are checked by `validateAnswer`, which is stricter than the browser's own bubbles.
@@ -266,9 +270,10 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
           return (
             <div key={field.key} class="cb-form-field">
               <div class="cb-form-field-label">
-                {field.label}
+                <InlineText text={field.label} />
                 {field.required === false ? " (optional)" : ""}
               </div>
+              <CardHint hint={field.hint} />
               {renderControl(field)}
               {problem && (
                 <div class="cb-form-error" role="alert">

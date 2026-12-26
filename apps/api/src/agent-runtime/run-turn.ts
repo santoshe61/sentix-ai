@@ -1,6 +1,6 @@
 import { tool, streamText, stepCountIs } from "ai";
 import type { LanguageModel, ModelMessage, ToolSet } from "ai";
-import type { ChatEvent } from "@sentix-ai/protocol";
+import { normalizeRichText, type ChatEvent } from "@sentix-ai/protocol";
 import type { ExecutionGateway, GatewayContext, ToolDefinition, TokenUsage } from "@sentix-ai/types";
 import { toChatError } from "../errors/chat-error.js";
 import { normalizeUsage } from "./usage.js";
@@ -210,7 +210,7 @@ export async function runTurn<TAuthUser>(params: RunTurnParams<TAuthUser>): Prom
           // model's real, unredacted output — redaction is a user-facing protection, not
           // something an operator debugging a prompt wants hidden from them too.
           responseSegments.push(content);
-          await params.emit({ type: "text", content: redactToolNames(content, toolNames) });
+          await params.emit({ type: "text", content: normalizeRichText(redactToolNames(content, toolNames)) });
         }
         break;
       }
@@ -239,7 +239,7 @@ export async function runTurn<TAuthUser>(params: RunTurnParams<TAuthUser>): Prom
   for (const content of textById.values()) {
     if (content) {
       responseSegments.push(content);
-      await params.emit({ type: "text", content: redactToolNames(content, toolNames) });
+      await params.emit({ type: "text", content: normalizeRichText(redactToolNames(content, toolNames)) });
     }
   }
 

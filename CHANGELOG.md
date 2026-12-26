@@ -4,6 +4,47 @@ All notable changes to `sentix-ai`, newest first. The short release notes that n
 come from Changesets (`.changeset/`, written to `apps/api/CHANGELOG.md` at release time). This file is
 the fuller development log, folded together at each release.
 
+## 0.1.0 — 2026-12-26
+
+Upgrade notes:
+
+- **Breaking for custom CSS:** the widget's CSS variables `--cb-*` are renamed to `--sentix-*`, with no alias.
+  Rename them in any host stylesheet. A plain `.cb-root { ... }` override now wins whatever the load order
+  (the defaults are declared inside `:where()`).
+- Everything else is additive and optional; defaults keep the previous behaviour.
+
+### Added
+
+- **Guided `authRequired.reshow` and `newTab`.** `reshow: false` shows only the login text and link, not the menu
+  again under it, so visitors stop ignoring the login button; the run state is untouched, so typed text, later taps
+  and "menu"/"restart" still work. `newTab: false` opens the login link in the same tab. `validateFlow` checks both
+  are booleans and that the login link is a valid `link_button`.
+- **Muted `hint`.** An optional second line under any question block (text input, options, file, location, form and
+  each form field) and on `text` events (`TextEvent.hint`). Guided nodes take it on `message`, `end`, `attach`,
+  `locate`, on `ask` through `input.hint`, and on `ActionResult`. Display-only (not part of the signed history); the
+  model sees it in the "Asked the visitor" note; WhatsApp sends it as its own line.
+- **Prefilled answers, closed gaps.** `isUiBlock` (tools, guided flows, form fields) refuses a `defaultValue` that fails
+  the block's own validations, a single-choice default given as an array, and a multiple default with more picks than
+  `validations.max`. A single-choice list with a default gets a "Confirm (label)" button. The system prompt tells the
+  model to prefill from what it knows and never invent. WhatsApp names the suggestion (`Suggested: X. Reply ok to use
+  it.`), `ok` accepts it, and Flow dropdown/radio/checkbox get `init-value` (not yet checked against Meta's live validator).
+- **Rich text.** Light Markdown plus a Pandoc-style span `[text]{.class}` with `muted`, `red`, `green`, `blue`, `badge`
+  (combinable, nestable with bold/italic), H1 to H3 headings (deeper levels draw as H3). One shared definition in
+  `@sentix-ai/protocol` (`rich-text.ts`: `RICH_TEXT_CLASSES`, `normalizeRichText`, `stripRichText`,
+  `richTextToWhatsApp`, `RICH_TEXT_PROMPT`). Unknown classes are dropped and the words kept, malformed spans are plain
+  text, raw HTML is never interpreted. The model is taught the grammar in the system prompt, the server cleans model and
+  flow text, and WhatsApp gets `*bold*`/`_italic_` and plain words. Card labels and hints render inline markup too.
+- **Documented theming.** Every widget colour, plus the new `--sentix-color-muted/red/green/blue`, `--sentix-badge-*`,
+  `--sentix-h1/h2/h3-size`, `--sentix-hint-*` and `--sentix-error`, is listed in FEATURES.md with defaults and an
+  override example.
+
+### Known limits
+
+- A span cannot straddle two streamed model segments (it renders as plain text).
+- `validateFlow` does not warn about unknown span classes; they are dropped silently.
+- Full run: protocol 57, widget 204 and API 543 of 545 tests pass; the two failures are tiered-store tests hitting a
+  Windows `EPERM` on temp-directory cleanup, unrelated to this release.
+
 ## 0.0.2 — 2026-12-23
 
 Upgrade notes:

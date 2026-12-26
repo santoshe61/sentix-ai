@@ -79,7 +79,11 @@ export interface ToolDefinition<
    * A tool that wants to hand the user a structured question (`text_input` / `options` /
    * `attachment_request` / `location_request` / `form`) or a downloadable file (`download_artifact`) does so by including a
    * `ui` property on its returned object — `{ ui: <UiBlock from @sentix-ai/protocol>, ...any
-   * other fields the tool would normally return }`. The Execution/Security Gateway
+   * other fields the tool would normally return }`. Question blocks take an optional `hint` (a
+   * muted line under the label) and `defaultValue` (a pre-filled answer the visitor can edit or
+   * submit as is; it must itself pass the block's `validations`, or the gateway refuses the block).
+   * A tool that knows a likely answer (from its input or the user's profile) should set it, so the
+   * visitor confirms instead of retyping. The Execution/Security Gateway
    * (`ExecutionGateway.extractUiBlock`) recognizes that property, validates its shape, and the
    * Agent Runtime emits it as a `ui` `ChatEvent` right after this call's `tool_result`.
    *

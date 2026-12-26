@@ -1,5 +1,5 @@
 import { Fragment, h } from "preact";
-import { parseMessageMarkdown, type FormatSegment, type MarkdownBlock } from "../format-message.js";
+import { parseInlineSegments, parseMessageMarkdown, type FormatSegment, type MarkdownBlock } from "../format-message.js";
 
 /**
  * Renders a chat bubble's raw text as lightweight Markdown — see `format-message.ts` for the
@@ -38,9 +38,11 @@ function renderBlock(block: MarkdownBlock, key: number) {
       // A capitalized *variable* referencing a lowercase tag-name string is intentional and
       // Preact-supported (unlike a literal lowercase JSX tag, which JSX always treats as a
       // fixed string) — the only way to pick the element type dynamically here.
-      const Tag = (`h${Math.min(Math.max(block.level, 1), 6)}`) as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
+      // Only three heading sizes exist: a deeper heading (`####` and beyond) draws as H3.
+      const level = Math.min(Math.max(block.level, 1), 3);
+      const Tag = `h${level}` as "h1" | "h2" | "h3";
       return (
-        <Tag class="cb-md-heading" key={key}>
+        <Tag class={`cb-md-heading cb-md-h${level}`} key={key}>
           {block.segments.map((segment, segmentIndex) => renderSegment(segment, segmentIndex))}
         </Tag>
       );
@@ -109,14 +111,26 @@ function renderBlock(block: MarkdownBlock, key: number) {
   }
 }
 
+/** Renders a run's nested content when it has some, else its plain text. */
+function renderChildren(segment: { text: string; children?: FormatSegment[] }) {
+  return segment.children ? segment.children.map((child, index) => renderSegment(child, index)) : segment.text;
+}
+
 function renderSegment(segment: FormatSegment, key: number) {
   switch (segment.type) {
     case "bold":
-      return <strong key={key}>{segment.text}</strong>;
+      return <strong key={key}>{renderChildren(segment)}</strong>;
     case "italic":
-      return <em key={key}>{segment.text}</em>;
+      return <em key={key}>{renderChildren(segment)}</em>;
     case "strike":
-      return <s key={key}>{segment.text}</s>;
+      return <s key={key}>{renderChildren(segment)}</s>;
+    case "span":
+      // One `cb-md-<name>` class per known style, each backed by a documented CSS variable.
+      return (
+        <span key={key} class={segment.classes.map((name) => `cb-md-${name}`).join(" ")}>
+          {segment.children.map((child, index) => renderSegment(child, index))}
+        </span>
+      );
     case "code":
       return <code key={key}>{segment.text}</code>;
     case "text":
@@ -124,4 +138,24 @@ function renderSegment(segment: FormatSegment, key: number) {
       // the surrounding keyed Fragment/element above.
       return segment.text;
   }
+}
+
+/**
+ * Renders one line of text with the inline marks only (bold, italic, strike, code and
+ * `[text]{.class}` spans): no paragraphs, headings or lists. For short texts that sit inside a
+ * layout of their own, such as a question's label or hint, where a block wrapper would add margins.
+ *
+ * @param props.text - The label or hint. A newline is kept as a line break.
+ */
+export function InlineText({ text }: { text: string }) {
+  return (
+    <Fragment>
+      {text.split("\n").map((line, lineIndex) => (
+        <Fragment key={lineIndex}>
+          {lineIndex > 0 && "\n"}
+          {parseInlineSegments(line).map((segment, segmentIndex) => renderSegment(segment, segmentIndex))}
+        </Fragment>
+      ))}
+    </Fragment>
+  );
 }

@@ -75,12 +75,13 @@ export class MockTransport implements Transport {
         emit({ type: "status", label: "Searching your order…" });
         await delay(900, signal);
         if (signal.aborted) return;
-        emit({ type: "text", content: "Found it — could you confirm your delivery pincode?" });
+        emit({ type: "text", content: "Found it: [order #1042]{.badge .green}, **[in transit]{.blue}**. Could you confirm your delivery pincode?", hint: "We only use it to check delivery times." });
         emit({
           type: "ui",
           block: {
             kind: "text_input",
             label: "Delivery pincode",
+            hint: "Six digits, no spaces.",
             placeholder: "e.g. 400001",
             // Example rules: exactly 6 digits. The widget keeps Submit disabled until the answer
             // passes, and a server re-checks it (the pattern must match the whole answer).
@@ -100,6 +101,9 @@ export class MockTransport implements Transport {
           block: {
             kind: "options",
             label: "Delivery method",
+            hint: "[Standard]{.muted} is free; express costs extra.",
+            // Pre-selected: the card also shows a Confirm button that sends it as is.
+            defaultValue: "standard",
             options: [
               { label: "Standard · 3–5 days", value: "standard" },
               { label: "Express · 1–2 days", value: "express" },

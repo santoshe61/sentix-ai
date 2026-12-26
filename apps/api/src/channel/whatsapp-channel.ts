@@ -29,6 +29,7 @@ import {
   numberedOptionsText,
   presentOptions,
   textInputText,
+  withHint,
 } from "./whatsapp-reply.js";
 import { formFallbackText, parseFlowResponse } from "./whatsapp-flow.js";
 
@@ -287,7 +288,7 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
   async send(event: ChatStreamMessage, to: string): Promise<void> {
     switch (event.event.type) {
       case "text":
-        await this.sendText(to, event.event.content);
+        await this.sendText(to, withHint(event.event.content, event.event.hint));
         return;
       case "ui":
         await this.sendUiBlock(to, event.event.block);
@@ -367,7 +368,7 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
         // a Flow published first, which the handler does (it has the store and the account id), so
         // reaching this point with no `flowId` means no Flow could be made: ask in plain words.
         const b = block as FormBlock;
-        if (b.flowId !== undefined) await this.sendFlow(to, { flowId: b.flowId, label: b.label, cta: b.cta });
+        if (b.flowId !== undefined) await this.sendFlow(to, { flowId: b.flowId, label: withHint(b.label, b.hint), cta: b.cta });
         else await this.sendText(to, formFallbackText(b));
         return;
       }
@@ -428,7 +429,7 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
    */
   private async sendOptions(to: string, block: OptionsBlock): Promise<void> {
     const presentation = presentOptions(block);
-    const body = { text: clip(block.label, BODY_MAX) };
+    const body = { text: clip(withHint(block.label, block.hint), BODY_MAX) };
 
     if (presentation === "buttons") {
       await this.callSendApi({

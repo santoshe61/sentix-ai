@@ -22,7 +22,8 @@ import { optimizeAttachment, type OptimizedAttachment } from "../attachment-opti
 import { combineImages, describeCombineFailure } from "../combine-images.js";
 import { safeLinkUrl } from "../link-url.js";
 import { ChatBubbleIcon, CheckIcon, CloseIcon, DownloadIcon } from "./icons.js";
-import { FormattedText } from "./FormattedText.js";
+import { FormattedText, InlineText } from "./FormattedText.js";
+import { CardHint } from "./CardHint.js";
 import { SelectCard } from "./SelectInput.js";
 import { LocationCard } from "./LocationCard.js";
 import { FormCard } from "./FormCard.js";
@@ -80,6 +81,7 @@ export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, 
           <AgentAvatar agentIdentity={agentIdentity} primaryColor={primaryColor} />
           <div class="cb-bubble cb-bubble-agent">
             <FormattedText text={item.content} />
+            {item.hint && <div class="cb-bubble-hint"><InlineText text={item.hint} /></div>}
           </div>
         </div>
       );
@@ -437,7 +439,8 @@ function TextInputCard({
 
   return (
     <div class="cb-card">
-      <div class="cb-card-label">{label}</div>
+      <div class="cb-card-label"><InlineText text={label} /></div>
+      {!locked && <CardHint hint={block.hint} />}
       {locked ? (
         <div class="cb-card-answer">
           <span>{answer}</span>
@@ -546,7 +549,8 @@ function OptionsCard({
   const multiple = block.multiple === true;
   // Local, in-progress selection for the multi-select case (nothing to submit yet, so there's
   // no `answer` prop to reflect), starting from the block's `defaultValue`. A single pick submits
-  // immediately, so for it a default is only shown as highlighted until the user taps.
+  // immediately, so for it a default is shown as highlighted and gets its own Confirm button
+  // (below), so the visitor can accept it as is without having to tap it.
   const [pendingSelection, setPendingSelection] = useState<string[]>(() =>
     block.defaultValue === undefined ? [] : Array.isArray(block.defaultValue) ? block.defaultValue : [block.defaultValue],
   );
@@ -563,6 +567,9 @@ function OptionsCard({
   // forced a fresh read of `answer`. Reading `answer` directly on every render fixes that.
   const effectiveSelection = answer !== undefined ? (Array.isArray(answer) ? answer : [answer]) : pendingSelection;
   const isSelected = (value: string) => effectiveSelection.includes(value);
+  /** The prefilled option of a single-choice list, offered for one-tap confirmation. */
+  const prefilledOption =
+    !multiple && typeof block.defaultValue === "string" ? options.find((o) => o.value === block.defaultValue) : undefined;
 
   const choose = (value: string) => {
     if (locked) return;
@@ -577,9 +584,10 @@ function OptionsCard({
   return (
     <div class="cb-card cb-card-options">
       <div class="cb-card-label">
-        {label}
+        <InlineText text={label} />
         {multiple ? " · choose one or more" : ""}
       </div>
+      {!locked && <CardHint hint={block.hint} />}
       <div class="cb-options-list">
         {options.map((option) => {
           const active = isSelected(option.value);
@@ -627,6 +635,17 @@ function OptionsCard({
           }
         >
           Confirm ({pendingSelection.length})
+        </button>
+      )}
+      {prefilledOption && !locked && answer === undefined && (
+        <button
+          type="button"
+          class="cb-card-submit-wide"
+          title={`Confirm: ${prefilledOption.label}`}
+          style={{ background: primaryColor }}
+          onClick={() => onSubmit(prefilledOption.value, prefilledOption.label)}
+        >
+          Confirm ({prefilledOption.label})
         </button>
       )}
     </div>
@@ -805,7 +824,8 @@ function AttachmentCard({
 
   return (
     <div class="cb-card">
-      <div class="cb-card-label">{label}</div>
+      <div class="cb-card-label"><InlineText text={label} /></div>
+      {!locked && <CardHint hint={block.hint} />}
       {locked ? (
         previews.length > 0 ? (
           // Same component instance survived the lock transition (see the OptionsCard fix's

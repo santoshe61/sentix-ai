@@ -372,6 +372,72 @@ test("requiresAuth: an anonymous user gets text and a link button, and the node 
   assert.equal(lastStep(h).nodeId, "start");
 });
 
+/** A harness whose flow shows only the login link (no menu) and opens it in the same tab. */
+function loginOnlyHarness(extra: { reshow?: boolean; newTab?: boolean } = { reshow: false }): Harness {
+  const flow = makeFlow({ reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [] });
+  flow.authRequired = { ...flow.authRequired!, ...extra };
+  return harness({ flow });
+}
+
+test("authRequired.reshow:false: only the login link is offered, no options under it", async () => {
+  const h = loginOnlyHarness({ reshow: false, newTab: false });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ selectionValue: "account" });
+  assert.deepEqual(texts(events), ["Please log in first."]);
+  const link = events.find((e) => e.type === "ui" && e.block.kind === "link_button");
+  assert.deepEqual(link && link.type === "ui" ? link.block : null, {
+    kind: "link_button",
+    label: "Log in",
+    url: "https://example.com/login",
+    newTab: false,
+  });
+  // Nothing but the text and the link: no menu card, and the state is where it was.
+  assert.equal(optionsOf(events), undefined);
+  assert.equal(events.filter((e) => e.type === "ui").length, 1);
+  assert.equal(lastStep(h).nodeId, "start");
+});
+
+test("authRequired.reshow:true / unset keeps today's behaviour: the menu is shown again", async () => {
+  for (const extra of [{ reshow: true }, {}]) {
+    const h = loginOnlyHarness(extra);
+    await h.turn({ selectionValue: GUIDED_START_VALUE });
+    const events = await h.turn({ selectionValue: "account" });
+    assert.equal(optionsOf(events)?.options.length, 7);
+    // No `newTab` key unless the flow set one.
+    const link = events.find((e) => e.type === "ui" && e.block.kind === "link_button");
+    assert.ok(link && link.type === "ui" && !("newTab" in link.block));
+  }
+});
+
+test("authRequired.reshow:false: a repeat tap and typed text still work, and menu/restart escape", async () => {
+  const h = loginOnlyHarness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "account" });
+
+  // Tapping the protected entry again (a stale card) gives the prompt again, still no menu.
+  const again = await h.turn({ selectionValue: "account" });
+  assert.deepEqual(texts(again), ["Please log in first."]);
+  assert.equal(optionsOf(again), undefined);
+
+  // Anonymous typed text that names the protected node: the prompt, not a crash or a menu.
+  const typed = await h.turn({ text: "Account" });
+  assert.deepEqual(texts(typed), ["Please log in first."]);
+  assert.equal(optionsOf(typed), undefined);
+  assert.equal(lastStep(h).nodeId, "start");
+
+  // The global "menu" command still brings the menu back.
+  const menu = await h.turn({ text: "menu" });
+  assert.ok((optionsOf(menu)?.options.length ?? 0) > 0);
+});
+
+test("authRequired.reshow:false: once logged in the protected node runs", async () => {
+  const h = loginOnlyHarness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "account" });
+  const inside = await h.turn({ selectionValue: "account", authUser: { id: "u1" } });
+  assert.deepEqual(texts(inside), ["Your account"]);
+});
+
 test("requiresAuth: a logged-in user gets in; a protected action does not run for anonymous users", async () => {
   const h = harness();
   const user = { id: "u1" };
@@ -1017,4 +1083,47 @@ test("locate: the place is not in the step event or anywhere the engine reports"
   await h.turn({ selectionValue: "deliver" });
   await h.turn({ location: PLACE });
   assert.equal(JSON.stringify(h.steps).includes("12.97"), false);
+});
+
+test("hint: a message node's hint rides on its text event, a locate/attach hint on its block", async () => {
+  const probe: Probe = { reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [] };
+  const flow = makeFlow(probe);
+  const start = flow.nodes["start"];
+  assert.equal(start.kind, "message");
+  start.hint = "Tap one of the choices";
+  const h = harness({ flow });
+  const events = await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const text = events.find((e) => e.type === "text");
+  assert.equal(text && text.type === "text" ? text.hint : undefined, "Tap one of the choices");
+
+  // Without a hint the event has no `hint` key at all (a plain message is unchanged).
+  const plain = await harness().turn({ selectionValue: GUIDED_START_VALUE });
+  const plainText = plain.find((e) => e.type === "text");
+  assert.ok(plainText && !("hint" in plainText));
+});
+
+test("hint: an action's hint goes with its last message", async () => {
+  const probe: Probe = { reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [] };
+  const flow = makeFlow(probe);
+  flow.nodes["orders"] = { kind: "action", run: async () => ({ messages: ["one", "two"], hint: "Latest first" }) };
+  const h = harness({ flow });
+  const user = { id: "u1" };
+  await h.turn({ selectionValue: GUIDED_START_VALUE, authUser: user });
+  const events = await h.turn({ selectionValue: "orders", authUser: user });
+  const hints = events.flatMap((e) => (e.type === "text" ? [e.hint] : []));
+  assert.deepEqual(hints, [undefined, "Latest first"]);
+});
+
+test("rich text: unknown span classes are cleaned from every text a flow emits", async () => {
+  const probe: Probe = { reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [] };
+  const flow = makeFlow(probe);
+  const start = flow.nodes["start"];
+  assert.equal(start.kind, "message");
+  start.text = "Hi [there]{.purple .red} and [you]{.nope}";
+  start.hint = "[psst]{.sparkle .muted}";
+  const events = await harness({ flow }).turn({ selectionValue: GUIDED_START_VALUE });
+  const text = events.find((e) => e.type === "text");
+  assert.ok(text && text.type === "text");
+  assert.equal(text.content, "Hi [there]{.red} and you");
+  assert.equal(text.hint, "[psst]{.muted}");
 });

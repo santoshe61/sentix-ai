@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { AttachmentRequestBlock, FormBlock, LocationRequestBlock, OptionsBlock, TextInputBlock } from "@sentix-ai/protocol";
-import { attachmentRequestText, interpretReply, numberedOptionsText, presentOptions, textInputText } from "./whatsapp-reply.js";
+import { attachmentRequestText, interpretReply, numberedOptionsText, presentOptions, textInputText, withHint } from "./whatsapp-reply.js";
 
 const opts = (labels: string[], extra: Partial<OptionsBlock> = {}): OptionsBlock => ({
   kind: "options",
@@ -183,5 +183,51 @@ describe("interpretReply", () => {
   it("takes a voice note when audio is asked for", () => {
     const audio: AttachmentRequestBlock = { kind: "attachment_request", label: "Voice note?", accept: "audio" };
     assert.equal(interpretReply({ media: { mimeType: "audio/ogg; codecs=opus", type: "audio" } }, audio).kind, "turn");
+  });
+});
+
+describe("whatsapp-reply: hint", () => {
+  it("puts a question's hint on its own line under the label", () => {
+    const options: OptionsBlock = { kind: "options", label: "Plan?", hint: "You can change it later", options: [{ label: "A", value: "a" }] };
+    assert.equal(numberedOptionsText(options).split("\n").slice(0, 2).join("|"), "Plan?|You can change it later");
+    assert.equal(textInputText({ kind: "text_input", label: "Pincode", hint: "Six digits" }).split("\n").slice(0, 2).join("|"), "Pincode|Six digits");
+    assert.equal(attachmentRequestText({ kind: "attachment_request", label: "Bill", accept: "pdf", hint: "PDF only" }).split("\n")[1], "PDF only");
+    assert.equal(withHint("Hi", undefined), "Hi");
+    assert.equal(withHint("Hi", "there"), "Hi\nthere");
+  });
+});
+
+describe("whatsapp-reply: suggested answer (defaultValue)", () => {
+  const text: TextInputBlock = { kind: "text_input", label: "Pincode", defaultValue: "560001" };
+  const choice: OptionsBlock = {
+    kind: "options",
+    label: "Plan?",
+    defaultValue: "pro",
+    options: [
+      { label: "Basic", value: "basic" },
+      { label: "Pro", value: "pro" },
+    ],
+  };
+
+  it("names the suggestion in the question text and says ok accepts it", () => {
+    assert.match(textInputText(text), /Suggested: 560001\. Reply ok to use it\./);
+    // The numbered list shows the label, not the value.
+    assert.match(numberedOptionsText({ ...choice, options: [...choice.options, { label: "C", value: "c" }, { label: "D", value: "d" }, { label: "E", value: "e" }] }), /Suggested: Pro\./);
+    assert.ok(!/Suggested/.test(textInputText({ kind: "text_input", label: "Pincode" })));
+  });
+
+  it("ok answers with the default; without a default it is an ordinary answer", () => {
+    assert.deepEqual(interpretReply({ text: "OK" }, text), { kind: "turn", content: "560001", answer: true });
+    assert.deepEqual(interpretReply({ text: "ok" }, choice), { kind: "turn", content: "Pro", selection: { value: "pro" }, answer: true });
+    const multi: OptionsBlock = { ...choice, multiple: true, defaultValue: ["basic", "pro"] };
+    assert.deepEqual(interpretReply({ text: "ok" }, multi), { kind: "turn", content: "Basic, Pro", selection: { value: ["basic", "pro"] }, answer: true });
+    assert.deepEqual(interpretReply({ text: "ok" }, { kind: "text_input", label: "Name" }), { kind: "turn", content: "ok", answer: true });
+  });
+});
+
+describe("whatsapp-reply: rich text", () => {
+  it("turns Markdown and spans into WhatsApp marks in a label and hint", () => {
+    assert.equal(withHint("**Plan** [new]{.badge}", "[fine print]{.muted}"), "*Plan* new\n_fine print_");
+    assert.match(textInputText({ kind: "text_input", label: "# Pincode", hint: "[six digits]{.red}" }), /^\*Pincode\*\nsix digits/);
   });
 });

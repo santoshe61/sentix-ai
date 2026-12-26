@@ -959,7 +959,12 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
         break;
       }
       case "text": {
-        this.pushTranscriptItem({ id: generateId(), kind: "agent_text", content: event.content });
+        this.pushTranscriptItem({
+          id: generateId(),
+          kind: "agent_text",
+          content: event.content,
+          ...(event.hint ? { hint: event.hint } : {}),
+        });
         this.eventBus.emit("TextEvent", { content: event.content, source: "agent" });
         // Present only in client-held-history mode (no storageAdaptor configured on the
         // backend) — see TextEvent.signed's doc comment. Appended verbatim, never re-derived:

@@ -3,6 +3,8 @@ import { useRef, useState } from "preact/hooks";
 import type { LocationAnswer, LocationRequestBlock } from "@sentix-ai/protocol";
 import { requestPosition, type GeolocationFailure } from "../geolocation.js";
 import { CheckIcon } from "./icons.js";
+import { InlineText } from "./FormattedText.js";
+import { CardHint } from "./CardHint.js";
 
 /**
  * The `location_request` block: a question that is answered by sharing where you are.
@@ -99,7 +101,7 @@ export function LocationCard({ block, answer, locked, primaryColor, strings, onS
     const shown = typeof answer === "string" ? answer : answer ? text("locationSharedText") : "";
     return (
       <div class="cb-card">
-        <div class="cb-card-label">{block.label}</div>
+        <div class="cb-card-label"><InlineText text={block.label} /></div>
         <div class="cb-card-answer">
           <span>{shown === "" ? "—" : shown}</span>
           <CheckIcon color="oklch(65% 0.15 150)" />
@@ -113,7 +115,8 @@ export function LocationCard({ block, answer, locked, primaryColor, strings, onS
 
   return (
     <div class="cb-card">
-      <div class="cb-card-label">{block.label}</div>
+      <div class="cb-card-label"><InlineText text={block.label} /></div>
+      <CardHint hint={block.hint} />
       <div class="cb-attachment-picker">
         {place ? (
           <div class="cb-card-answer">
