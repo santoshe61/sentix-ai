@@ -140,6 +140,25 @@ test("validateFlow: requiresAuth without flow.authRequired is reported", () => {
   assert.ok(collectFlowProblems(flow).some((p) => p.includes("authRequired")));
 });
 
+test("validateFlow: a valid authRequired (with reshow / newTab) passes", () => {
+  const flow = goodFlow();
+  flow.nodes["billing"] = { kind: "end", text: "Done", requiresAuth: true };
+  flow.authRequired = { text: "Log in", linkLabel: "Log in", linkUrl: "/login", reshow: false, newTab: false };
+  assert.deepEqual(collectFlowProblems(flow), []);
+});
+
+test("validateFlow: authRequired.reshow / newTab must be booleans, the link must be valid", () => {
+  const flow = goodFlow();
+  const bad = { text: "Log in", linkLabel: "Log in", linkUrl: "/login", reshow: "false", newTab: 0 };
+  flow.authRequired = bad as unknown as NonNullable<GuidedFlow["authRequired"]>;
+  const problems = collectFlowProblems(flow);
+  assert.ok(problems.some((p) => p.includes("authRequired.reshow")));
+  assert.ok(problems.some((p) => p.includes("authRequired.newTab")));
+
+  flow.authRequired = { text: "Log in", linkLabel: "", linkUrl: "" };
+  assert.ok(collectFlowProblems(flow).some((p) => p.includes("linkLabel")));
+});
+
 test("validateFlow: throws one error listing every problem", () => {
   const flow = goodFlow();
   flow.start = "nope";
@@ -242,4 +261,32 @@ test("validateFlow: a locate node needs a save key and a real next, and its edge
   assert.ok(collectFlowProblems(locate({ save: "" })).some((p) => p.includes("needs a non-empty \"save\" key")));
   assert.ok(collectFlowProblems(locate({ next: "nowhere" })).some((p) => p.includes('unknown node "nowhere"')));
   assert.ok(collectFlowProblems(locate({ required: "yes" })).some((p) => p.includes("location request is not valid")));
+});
+
+test("validateFlow: a hint must be a string, on a node and inside an ask input", () => {
+  const flow = goodFlow();
+  const start = flow.nodes["start"];
+  if (start.kind === "message") start.hint = "Pick one";
+  assert.deepEqual(collectFlowProblems(flow), []);
+
+  (flow.nodes["billing"] as { hint?: unknown }).hint = 5;
+  const ask = flow.nodes["ask-name"];
+  if (ask.kind === "ask") (ask.input as { hint?: unknown }).hint = 7;
+  const problems = collectFlowProblems(flow);
+  assert.ok(problems.some((p) => p.includes('"billing"') && p.includes("hint")));
+  assert.ok(problems.some((p) => p.includes('"ask-name"')));
+});
+
+test("validateFlow: an ask default that fails the input's own rules is reported", () => {
+  const flow = goodFlow();
+  flow.nodes["ask-name"] = {
+    kind: "ask",
+    prompt: "Pincode?",
+    input: { validations: { pattern: "[0-9]{6}" }, defaultValue: "12" },
+    save: "pin",
+    next: "billing",
+  };
+  assert.ok(collectFlowProblems(flow).some((p) => p.includes('"ask-name"')));
+  (flow.nodes["ask-name"] as { input: { defaultValue: string } }).input.defaultValue = "560001";
+  assert.deepEqual(collectFlowProblems(flow), []);
 });

@@ -177,3 +177,17 @@ describe("ChatbotWidgetImpl — FormEvent for a location", () => {
     assert.deepEqual(lastCall(transport).message.location, PLACE);
   });
 });
+
+describe("text event hint", () => {
+  it("is kept on the agent_text transcript item, and left off when absent", () => {
+    const { widget, transport } = makeWidget();
+    widget.submitUserText("hello");
+    const turnId = lastCall(transport).turnId;
+    transport.emit(turnId, { type: "text", content: "Found it", hint: "Only used for delivery" });
+    transport.emit(turnId, { type: "text", content: "Anything else?" });
+    transport.emit(turnId, { type: "done", turnId });
+    const agent = widget.store.getState().transcript.filter((i) => i.kind === "agent_text");
+    assert.equal(agent[0].kind === "agent_text" ? agent[0].hint : "x", "Only used for delivery");
+    assert.ok(agent[1] && !("hint" in agent[1]));
+  });
+});

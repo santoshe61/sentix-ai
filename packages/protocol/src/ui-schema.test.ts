@@ -96,3 +96,49 @@ test("isUiBlock: form fields need a unique identifier key, a plain question kind
 test("isUiBlock: an unknown kind still passes (forward compatibility)", () => {
   assert.equal(isUiBlock({ kind: "carousel_v9", anything: 1 }), true);
 });
+
+test("isUiBlock: every question block accepts an optional string hint, rejects a non-string one", () => {
+  const blocks: Array<Record<string, unknown>> = [
+    { kind: "text_input", label: "Name" },
+    { kind: "options", label: "Pick", options: [{ label: "A", value: "a" }] },
+    { kind: "attachment_request", label: "File", accept: "pdf" },
+    { kind: "location_request", label: "Where?" },
+    { kind: "form", label: "Visit", fields: [{ key: "n", kind: "text_input", label: "Name", hint: "As on your ID" }] },
+  ];
+  for (const block of blocks) {
+    assert.equal(isUiBlock(block), true, `${String(block.kind)} without a hint`);
+    assert.equal(isUiBlock({ ...block, hint: "Muted note" }), true, `${String(block.kind)} with a hint`);
+    assert.equal(isUiBlock({ ...block, hint: 5 }), false, `${String(block.kind)} with a numeric hint`);
+  }
+  // A form field's own hint is checked as the block it is.
+  assert.equal(
+    isUiBlock({ kind: "form", label: "Visit", fields: [{ key: "n", kind: "text_input", label: "Name", hint: 1 }] }),
+    false,
+  );
+});
+
+test("isUiBlock: a text defaultValue must pass the block's own rules; a blank one is no default", () => {
+  const pin = { kind: "text_input", label: "Pincode", validations: { pattern: "[0-9]{6}" } };
+  assert.equal(isUiBlock({ ...pin, defaultValue: "560001" }), true);
+  assert.equal(isUiBlock({ ...pin, defaultValue: "56" }), false);
+  assert.equal(isUiBlock({ ...pin, defaultValue: "" }), true);
+  assert.equal(isUiBlock({ kind: "text_input", label: "Qty", inputType: "number", validations: { min: 1, max: 5 }, defaultValue: 9 }), false);
+  assert.equal(isUiBlock({ kind: "text_input", label: "Qty", inputType: "number", validations: { min: 1, max: 5 }, defaultValue: 3 }), true);
+  assert.equal(isUiBlock({ kind: "text_input", label: "Mail", inputType: "email", defaultValue: "not-an-email" }), false);
+  // A default inside a form field is held to the same rule.
+  assert.equal(isUiBlock({ kind: "form", label: "F", fields: [{ key: "p", ...pin, defaultValue: "1" }] }), false);
+});
+
+test("isUiBlock: an options default is one value for a single choice and within max for a multiple one", () => {
+  const options = [
+    { label: "A", value: "a" },
+    { label: "B", value: "b" },
+    { label: "C", value: "c" },
+  ];
+  assert.equal(isUiBlock({ kind: "options", label: "x", options, defaultValue: ["a"] }), false);
+  assert.equal(isUiBlock({ kind: "options", label: "x", options, defaultValue: "a" }), true);
+  const multiple = { kind: "options", label: "x", options, multiple: true, validations: { min: 2, max: 2 } };
+  assert.equal(isUiBlock({ ...multiple, defaultValue: ["a", "b", "c"] }), false);
+  // Fewer than `min` is a fine starting point: the visitor adds more.
+  assert.equal(isUiBlock({ ...multiple, defaultValue: ["a"] }), true);
+});

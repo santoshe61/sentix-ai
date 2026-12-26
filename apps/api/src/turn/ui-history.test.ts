@@ -46,3 +46,12 @@ describe("describeUiBlockForHistory", () => {
     assert.equal(describeUiBlockForHistory({ kind: "something_new" }), undefined);
   });
 });
+
+describe("describeUiBlockForHistory: hint", () => {
+  it("adds the muted hint to the note, and nothing when there is none", () => {
+    const withHint = describeUiBlockForHistory({ kind: "text_input", label: "Pincode", hint: "Six digits" }) ?? "";
+    assert.match(withHint, /Pincode/);
+    assert.match(withHint, /note shown under it: "Six digits"/);
+    assert.ok(!/note shown/.test(describeUiBlockForHistory({ kind: "text_input", label: "Pincode" }) ?? ""));
+  });
+});

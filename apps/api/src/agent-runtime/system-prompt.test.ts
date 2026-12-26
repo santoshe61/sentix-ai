@@ -122,3 +122,20 @@ describe("buildSystemPrompt", () => {
     assert.doesNotMatch(prompt, /The user's message included/);
   });
 });
+
+describe("buildSystemPrompt: suggested answers", () => {
+  it("tells the model to prefill a question's default from what it already knows, never to invent one", () => {
+    const prompt = buildSystemPrompt({ systemPrompt: "Base.", availableTools: [] });
+    assert.match(prompt, /default value/);
+    assert.match(prompt, /never invent a value/);
+  });
+});
+
+describe("buildSystemPrompt: rich text", () => {
+  it("teaches the span grammar and the allowed classes, and forbids HTML", () => {
+    const prompt = buildSystemPrompt({ systemPrompt: "Base.", availableTools: [] });
+    assert.match(prompt, /\[text\]\{\.class\}/);
+    assert.match(prompt, /muted, red, green, blue, badge/);
+    assert.match(prompt, /Never write HTML/);
+  });
+});

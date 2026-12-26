@@ -366,7 +366,8 @@ for the full contract.
 | Key | On | Meaning |
 |---|---|---|
 | `required` | all five question blocks (`location_request` has no other key) | Default `true`; `false` lets the visitor leave it empty (the widget shows "Skip"). |
-| `defaultValue` | `text_input`, `options` | Pre-filled answer (an offered value, or an array for `multiple`). |
+| `hint` | all five question blocks, and a `text` event | Optional muted second line under the label (guidance, an example). Inline rich text only (`**bold**`, `[x]{.muted}`; no headings or lists). On a form, each field has its own. Guided: `hint` on `message`, `end`, `attach`, `locate` nodes and `input.hint` of `ask`; `ActionResult.hint` goes with the last message. Text-only channels send it as its own line. |
+| `defaultValue` | `text_input`, `options` | Pre-filled answer the visitor can edit or send as is (an offered value, or an array for `multiple`). It must pass the block's own `validations` (checked when a tool or flow is loaded, so a bad default is refused), and a single-choice list with a default also shows a Confirm button. On WhatsApp the suggestion is named in the question and `ok` accepts it. |
 | `validations` | all three question blocks | `{ pattern, min, max, step, minLength, maxLength, maxSizeMB }`, only the keys that make sense for the block. `pattern` must match the whole answer. For `options` (`multiple`) and `attachment_request`, `min`/`max` count picks or files. |
 | `multiple` | `options`, `attachment_request` | Several picks / files. A multi answer travels as `selection.value: string[]`. |
 | `display` | `options`: `"list"` or `"select"` · `link_button`: `"button"` or `"text"` | `"select"` is a dropdown with its own Submit button. |
@@ -379,6 +380,8 @@ never against rules the browser reports. A refused answer gets an error text, th
 again, and the model is not called. A `FormEvent` with `stage: "answered"` fires first, before
 anything is sent, and a listener may change `value` (or `files` for an upload) to e.g. compress or
 join images; a change that breaks the rules is ignored.
+
+**Rich text and theming.** Messages are light Markdown plus one span, `[text]{.class}`, with the classes `muted`, `red`, `green`, `blue` and `badge` (combine them: `[Paid]{.badge .green}`). The model is taught the grammar, the server drops anything else, and WhatsApp gets its own marks. The shared helpers (`validateAnswer`, `normalizeRichText`, the `accept` readers, ...) are exported from `sentix-ai/protocol` (FEATURES.md, "Protocol helpers"). Colours, badge shape, heading sizes and hint style are CSS variables named `--sentix-*` that your page overrides with a plain `.cb-root { ... }` rule; the full list is in FEATURES.md ("Rich text in messages" and "Theming"). The earlier `--cb-*` variable names were renamed to `--sentix-*`.
 
 **Asking for a location.** `{ kind: "location_request", label, required? }` asks the visitor to share
 where they are, and the answer arrives as `message.location: { latitude, longitude, name?, address? }`
@@ -550,7 +553,9 @@ const bot = createGuidedServer({
 ```
 
 Notes: `verifyAuth` is optional and a `null` result means an anonymous visitor; a node with
-`requiresAuth` answers anonymous users with `flow.authRequired` (text plus a link button).
+`requiresAuth` answers anonymous users with `flow.authRequired` (text plus a link button; set
+`reshow: false` to offer only the login link instead of drawing the menu again under it, and
+`newTab: false` to open the login page in the same tab).
 Conversation state lives in the `Store`, one turn at a time per conversation. Free text is matched
 to options by keywords (override with `matchIntent`) and never runs an `action` node by itself.
 The `./guided` subpath does not load `ai` or `zod`, and they are optional peer dependencies of `sentix-ai`, so a guided-only install does not pull them in. An LLM server installs them itself: `npm install sentix-ai ai zod`. New in `SecurityConfig`: `trustedProxy`, for the
@@ -727,7 +732,7 @@ in inside WhatsApp. There are two ways to provide the Flow, with the same `form`
   choices) are passed on; **every rule is checked again by the server** when the answers come back.
   Limits: `text_input` and `options` only; at most 20 options for a `multiple` field and 200 for a
   single one; at most 50 components on the screen (a label longer than the component allows takes a
-  second one); choice `defaultValue`s are not applied; no file fields.
+  second one); choice `defaultValue`s are sent as the component's `init-value`; no file fields.
 - **`flowId`** (you built it in Meta's Flow builder): the server only sends it and reads the answers,
   and needs no `businessAccountId`. Use the same names as the form's `fields[].key` in your Flow if you
   also give `fields`, and the answers are then checked against them; with no `fields` the answers are
