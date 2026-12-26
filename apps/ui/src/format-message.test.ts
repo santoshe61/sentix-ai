@@ -178,3 +178,38 @@ describe("parseMessageMarkdown", () => {
     ]);
   });
 });
+
+describe("parseInlineSegments: spans", () => {
+  it("parses [text]{.class} with known classes, in order", () => {
+    assert.deepEqual(parseInlineSegments("a [Paid]{.badge .green} b"), [
+      { type: "text", text: "a " },
+      { type: "span", classes: ["badge", "green"], children: [{ type: "text", text: "Paid" }] },
+      { type: "text", text: " b" },
+    ]);
+  });
+
+  it("drops unknown classes and keeps the words; a span with none known is plain text", () => {
+    assert.deepEqual(parseInlineSegments("[x]{.purple .red}"), [
+      { type: "span", classes: ["red"], children: [{ type: "text", text: "x" }] },
+    ]);
+    assert.deepEqual(parseInlineSegments("[x]{.purple}"), [{ type: "text", text: "x" }]);
+  });
+
+  it("leaves malformed spans as literal text", () => {
+    assert.deepEqual(parseInlineSegments("[x]{red} [y](.red) [z]{.red"), [{ type: "text", text: "[x]{red} [y](.red) [z]{.red" }]);
+  });
+
+  it("nests inside bold and holds bold inside a span", () => {
+    assert.deepEqual(parseInlineSegments("**[x]{.red}**"), [
+      { type: "bold", text: "[x]{.red}", children: [{ type: "span", classes: ["red"], children: [{ type: "text", text: "x" }] }] },
+    ]);
+    assert.deepEqual(parseInlineSegments("[a *b*]{.muted}"), [
+      { type: "span", classes: ["muted"], children: [{ type: "text", text: "a " }, { type: "bold", text: "b" }] },
+    ]);
+  });
+
+  it("does not read a span inside code, and keeps plain bold as it was", () => {
+    assert.deepEqual(parseInlineSegments("`[x]{.red}`"), [{ type: "code", text: "[x]{.red}" }]);
+    assert.deepEqual(parseInlineSegments("*b*"), [{ type: "bold", text: "b" }]);
+  });
+});

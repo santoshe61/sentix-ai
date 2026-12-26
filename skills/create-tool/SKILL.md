@@ -135,6 +135,13 @@ than this tool's own trusted computation — see the design doc → `## Attachme
 why that boundary matters (`ui` blocks, `download_artifact` especially, may only ever originate
 from tool output, never be assembled from the model's own freeform text).
 
+Every question block also takes an optional `hint` (a muted second line under the label; inline rich
+text only) and, on `text_input` and `options`, an optional `defaultValue` that prefills the answer. A
+default must pass the block's own `validations` and, for `options`, be an offered `value` (an array for
+`multiple`), or the gateway rejects the block. Prefill only from what the tool actually knows; never
+invent a value. Text you return, a label or a hint may use `[text]{.muted|red|green|blue|badge}` spans
+(combinable) and light Markdown; see FEATURES.md "Rich text in messages".
+
 ## After generating
 
 Follow `CLAUDE.md` → `## Every code change`: changelog entry, README update if this tool is

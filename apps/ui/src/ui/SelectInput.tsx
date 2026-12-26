@@ -2,6 +2,8 @@ import { h } from "preact";
 import { useRef, useState } from "preact/hooks";
 import { validateAnswer, type OptionsBlock } from "@sentix-ai/protocol";
 import { CheckIcon, CloseIcon } from "./icons.js";
+import { InlineText } from "./FormattedText.js";
+import { CardHint } from "./CardHint.js";
 
 /**
  * The `options` block drawn as a dropdown (`display: "select"`). It always has its own Submit
@@ -76,7 +78,7 @@ export function SelectCard({ block, answer, locked, primaryColor, strings, onSub
   if (locked) {
     return (
       <div class="cb-card cb-card-options">
-        <div class="cb-card-label">{label}</div>
+        <div class="cb-card-label"><InlineText text={label} /></div>
         <div class="cb-card-answer">
           <span>{picked.map(labelOf).join(", ")}</span>
           <CheckIcon color="oklch(65% 0.15 150)" />
@@ -89,7 +91,8 @@ export function SelectCard({ block, answer, locked, primaryColor, strings, onSub
   if (!multiple && !searchable) {
     return (
       <div class="cb-card cb-card-options">
-        <div class="cb-card-label">{label}</div>
+        <div class="cb-card-label"><InlineText text={label} /></div>
+        <CardHint hint={block.hint} />
         <form class="cb-card-form" onSubmit={submit}>
           <select
             class="cb-card-select"
@@ -164,9 +167,10 @@ export function SelectCard({ block, answer, locked, primaryColor, strings, onSub
   return (
     <div class="cb-card cb-card-options">
       <div class="cb-card-label">
-        {label}
+        <InlineText text={label} />
         {multiple ? " · choose one or more" : ""}
       </div>
+      <CardHint hint={block.hint} />
       <form onSubmit={submit}>
         <div class="cb-combo" ref={wrapperRef} onFocusOut={onFocusOut}>
           <div class="cb-combo-box">

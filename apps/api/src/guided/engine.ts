@@ -1,5 +1,6 @@
 import {
   GUIDED_START_VALUE,
+  normalizeRichText,
   validateAnswer,
   type AnswerIssue,
   type AttachmentRequestBlock,
@@ -343,7 +344,15 @@ export class GuidedEngine<TAuthUser = unknown> {
     // An anonymous conversation that logs in becomes bound to that user from now on.
     if (state.boundUser === null && userKey !== null) state.boundUser = userKey;
 
-    const run: TurnRun<TAuthUser> = { input, emit, state, matchedBy: "none", firstMessage: isNew, hops: 0 };
+    // Every message a flow author wrote goes through the rich-text clean-up, so an unknown span
+    // class never reaches a client (the widget would drop it anyway; other channels show it as text).
+    const emitClean = (event: ChatEvent): void =>
+      emit(
+        event.type === "text"
+          ? { ...event, content: normalizeRichText(event.content), ...(event.hint ? { hint: normalizeRichText(event.hint) } : {}) }
+          : event,
+      );
+    const run: TurnRun<TAuthUser> = { input, emit: emitClean, state, matchedBy: "none", firstMessage: isNew, hops: 0 };
 
     try {
       await this.interpret(run, isNew);
@@ -785,7 +794,7 @@ export class GuidedEngine<TAuthUser = unknown> {
     const ctx = this.context(run);
     const text = typeof node.text === "function" ? await node.text(ctx) : node.text;
     const options = await this.resolveOptions(run, node);
-    run.emit({ type: "text", content: text });
+    run.emit({ type: "text", content: text, ...(node.hint ? { hint: node.hint } : {}) });
     // A runtime-built list that came out empty would leave the user stuck: offer the menu.
     run.state.offered = options.length > 0 ? options : [this.menuOption()];
     this.emitOptions(run, run.state.offered, node);
@@ -825,6 +834,7 @@ export class GuidedEngine<TAuthUser = unknown> {
       ...(node.required !== undefined ? { required: node.required } : {}),
       ...(Object.keys(validations).length > 0 ? { validations } : {}),
       ...(node.combine ? { combine: node.combine } : {}),
+      ...(node.hint !== undefined ? { hint: node.hint } : {}),
     };
   }
 
@@ -839,7 +849,12 @@ export class GuidedEngine<TAuthUser = unknown> {
    *  against, so what is asked and what is accepted agree. */
   private locationBlock(run: TurnRun<TAuthUser>, node: LocateNode<TAuthUser>): LocationRequestBlock {
     const label = typeof node.prompt === "function" ? node.prompt(this.context(run)) : node.prompt;
-    return { kind: "location_request", label, ...(node.required !== undefined ? { required: node.required } : {}) };
+    return {
+      kind: "location_request",
+      label,
+      ...(node.hint !== undefined ? { hint: node.hint } : {}),
+      ...(node.required !== undefined ? { required: node.required } : {}),
+    };
   }
 
   /** Shows a `locate` node as a location card (its prompt is the card's label). */
@@ -865,7 +880,7 @@ export class GuidedEngine<TAuthUser = unknown> {
 
   /** Shows an `end` node: its text and a way back (to `next`, else to the start). */
   private async renderEnd(run: TurnRun<TAuthUser>, node: EndNode): Promise<void> {
-    run.emit({ type: "text", content: node.text });
+    run.emit({ type: "text", content: node.text, ...(node.hint ? { hint: node.hint } : {}) });
     run.state.offered = [{ ...this.menuOption(), next: node.next ?? this.flow.start }];
     this.emitOptions(run, run.state.offered);
   }
@@ -877,7 +892,12 @@ export class GuidedEngine<TAuthUser = unknown> {
    */
   private async applyResult(run: TurnRun<TAuthUser>, result: ActionResult): Promise<void> {
     if (result.set) Object.assign(run.state.fields, result.set);
-    for (const message of result.messages ?? []) run.emit({ type: "text", content: message });
+    const messages = result.messages ?? [];
+    messages.forEach((message, i) => {
+      // The hint belongs to the last bubble, so it reads as a note under the whole answer.
+      const hint = i === messages.length - 1 ? result.hint : undefined;
+      run.emit({ type: "text", content: message, ...(hint ? { hint } : {}) });
+    });
     if (result.link) run.emit({ type: "ui", block: { kind: "link_button", label: result.link.label, url: result.link.url } });
 
     if (result.next !== undefined) {
@@ -890,12 +910,25 @@ export class GuidedEngine<TAuthUser = unknown> {
   }
 
   /** The "log in first" answer: explanatory text and a link button. The user stays where they
-   *  were and their current menu is shown again so they are never stranded. */
+   *  were (`run.state` is never touched here) and, unless the flow sets `authRequired.reshow:
+   *  false`, their current menu is shown again so they are never stranded. */
   private async renderAuthRequired(run: TurnRun<TAuthUser>): Promise<void> {
     const auth = this.flow.authRequired;
     if (auth) {
       run.emit({ type: "text", content: auth.text });
-      run.emit({ type: "ui", block: { kind: "link_button", label: auth.linkLabel, url: auth.linkUrl } });
+      run.emit({
+        type: "ui",
+        block: {
+          kind: "link_button",
+          label: auth.linkLabel,
+          url: auth.linkUrl,
+          // Only set when the flow asked for it, so the default block stays exactly as before.
+          ...(auth.newTab === undefined ? {} : { newTab: auth.newTab }),
+        },
+      });
+      // Login link only: `state.nodeId` / `offered` stay as they were, so a typed message or a
+      // later tap still resolves against the previous menu and gets this prompt again.
+      if (auth.reshow === false) return;
     }
     await this.reshow(run);
   }

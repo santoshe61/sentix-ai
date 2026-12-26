@@ -203,3 +203,22 @@ describe("publishFlow", () => {
     await assert.rejects(publishFlow({ ...args, fetchImpl }), /no Flow id was returned/);
   });
 });
+
+describe("buildFlowJson: prefilled choices", () => {
+  it("sends a choice defaultValue as init-value (one id, or a list for checkboxes) and ignores unknown ids", () => {
+    const opts = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `Option ${i}`, value: `v${i}` }));
+    const parts = componentsOf(
+      form([
+        { key: "a", kind: "options", label: "A", options: opts(3), defaultValue: "v1" },
+        { key: "b", kind: "options", label: "B", options: opts(4), multiple: true, defaultValue: ["v0", "v2", "nope"] },
+        { key: "c", kind: "options", label: "C", options: opts(3), display: "select", defaultValue: "v2" },
+        { key: "d", kind: "options", label: "D", options: opts(3), defaultValue: "nope" },
+      ]),
+    );
+    const byName = (name: string) => parts.find((p) => p.name === name)!;
+    assert.equal(byName("a")["init-value"], "v1");
+    assert.deepEqual(byName("b")["init-value"], ["v0", "v2"]);
+    assert.equal(byName("c")["init-value"], "v2");
+    assert.ok(!("init-value" in byName("d")));
+  });
+});

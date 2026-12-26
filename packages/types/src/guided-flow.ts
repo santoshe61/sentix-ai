@@ -80,6 +80,8 @@ export interface ActionResult {
   next?: string;
   /** Optional link button shown after the messages. */
   link?: { label: string; url: string };
+  /** Optional muted second line shown with the last of `messages` (same meaning as `TextEvent.hint`). */
+  hint?: string;
 }
 
 /**
@@ -101,6 +103,8 @@ type MessageNodeShape = Pick<OptionsBlock, "display" | "searchable" | "defaultVa
 interface MessageNodeBase<TAuthUser> extends GuidedNodeBase, MessageNodeShape {
   kind: "message";
   text: string | ((ctx: GuidedContext<TAuthUser>) => string | Promise<string>);
+  /** Optional muted second line shown with `text` (guidance, an example, a caveat). Plain text. */
+  hint?: string;
 }
 
 /** Shows text and a list of choices; the user picks one and the flow continues at its `next`. */
@@ -151,7 +155,7 @@ export interface AskNode<TAuthUser = unknown> extends GuidedNodeBase {
  * Asks for files. `multiple`, `required` and `validations` (`min`/`max` file count, `maxSizeMB` per
  * file) are the `attachment_request` block's own fields, so they mean the same as in an LLM tool.
  */
-export interface AttachNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<AttachmentRequestBlock, "multiple" | "required" | "validations"> {
+export interface AttachNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<AttachmentRequestBlock, "multiple" | "required" | "validations" | "hint"> {
   kind: "attach";
   prompt: string;
   accept: AttachmentAccept;
@@ -173,7 +177,7 @@ export interface AttachNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<At
  * the user may skip, and nothing is saved. A visitor who cannot share a location (a desktop
  * browser that refuses it) needs that way out, or a separate `ask` node for an address.
  */
-export interface LocateNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<LocationRequestBlock, "required"> {
+export interface LocateNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<LocationRequestBlock, "required" | "hint"> {
   kind: "locate";
   prompt: string | ((ctx: GuidedContext<TAuthUser>) => string);
   /** Key in `ctx.fields` the shared place is saved under. */
@@ -191,6 +195,8 @@ export interface ActionNode<TAuthUser = unknown> extends GuidedNodeBase {
 export interface EndNode extends GuidedNodeBase {
   kind: "end";
   text: string;
+  /** Optional muted second line shown with `text`. Plain text. */
+  hint?: string;
   /** Optional node to offer next (usually the start node). */
   next?: string;
 }
@@ -215,7 +221,28 @@ export interface GuidedFlow<TAuthUser = unknown> {
   start: string;
   /** Node id shown when the user's text is not understood. */
   onUnmatched: string;
-  /** Shown when an anonymous user reaches a `requiresAuth` node. */
-  authRequired?: { text: string; linkLabel: string; linkUrl: string };
+  /**
+   * Shown when an anonymous user reaches a `requiresAuth` node: the explanatory `text` and a
+   * link button (`linkLabel` -> `linkUrl`). The node does not run and the conversation state is
+   * left untouched, so a later tap or typed message works as before (and the node runs once the
+   * user is logged in).
+   */
+  authRequired?: {
+    /** Explanation shown above the login link. */
+    text: string;
+    /** Label of the login link button. */
+    linkLabel: string;
+    /** `https:` URL or same-origin path of the login page. */
+    linkUrl: string;
+    /**
+     * Draw the current node's options again under the login prompt (default `true`). Set `false`
+     * to offer only the login link: some visitors otherwise ignore the button and keep tapping
+     * the menu, getting the prompt (and another copy of the menu) every time. The input box
+     * stays usable and the "menu" / "restart" commands still work.
+     */
+    reshow?: boolean;
+    /** Open the login link in a new tab (default `true`); `false` navigates in the same tab. */
+    newTab?: boolean;
+  };
   nodes: Record<string, GuidedNode<TAuthUser>>;
 }

@@ -1,4 +1,4 @@
-import type { AttachmentMetadata } from "@sentix-ai/protocol";
+import { RICH_TEXT_PROMPT, type AttachmentMetadata } from "@sentix-ai/protocol";
 import type { ToolDefinition, ToolSuggestion } from "@sentix-ai/types";
 import { PROCESS_ATTACHMENT_TOOL_NAME } from "./process-attachment-tool.js";
 import { REQUEST_ORIGINAL_ATTACHMENT_TOOL_NAME } from "./request-original-attachment-tool.js";
@@ -81,13 +81,17 @@ export function buildSystemPrompt(params: {
       "accomplish (in plain, everyday language) — never by naming, listing, or describing the " +
       "underlying tools/functions themselves.",
     params.systemPrompt,
+    RICH_TEXT_PROMPT,
     "When a tool's result includes a structured UI element for the user (a question, a form, " +
       "or a downloadable file), do not restate its content in your own reply — the interface " +
       "renders it directly. Wait for the user's response before continuing, unless a specific " +
       "tool's own guidance below says otherwise. Earlier turns may contain a bracketed note " +
       "such as [Asked the visitor: ...], which records what the interface showed. Use it to " +
       "understand the user's next message (for example, which question a bare number answers). " +
-      "Never write such a note yourself.",
+      "Never write such a note yourself. When a tool lets you suggest an answer to a question " +
+      "it asks (a default value), fill it in with what you already know from the conversation, " +
+      "so the visitor only has to confirm or edit it instead of typing it again. Only suggest " +
+      "what the visitor actually told you; never invent a value.",
   ];
 
   if (params.topicScope) {
