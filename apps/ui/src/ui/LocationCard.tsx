@@ -100,13 +100,13 @@ export function LocationCard({ block, answer, locked, primaryColor, strings, onS
     // What was sent, in words: never the coordinates.
     const shown = typeof answer === "string" ? answer : answer ? text("locationSharedText") : "";
     return (
-      <div class="cb-card">
-        <div class="cb-card-label"><InlineText text={block.label} /></div>
-        <div class="cb-card-answer">
+      <div class="sentix-card">
+        <div class="sentix-card-label"><InlineText text={block.label} /></div>
+        <div class="sentix-card-answer">
           <span>{shown === "" ? "—" : shown}</span>
           <CheckIcon color="oklch(65% 0.15 150)" />
         </div>
-        <div class="cb-card-footnote">{shown === "" ? "Skipped · locked" : "Sent · locked"}</div>
+        <div class="sentix-card-footnote">{shown === "" ? "Skipped · locked" : "Sent · locked"}</div>
       </div>
     );
   }
@@ -114,26 +114,26 @@ export function LocationCard({ block, answer, locked, primaryColor, strings, onS
   const typedAddress = address.trim();
 
   return (
-    <div class="cb-card">
-      <div class="cb-card-label"><InlineText text={block.label} /></div>
+    <div class="sentix-card">
+      <div class="sentix-card-label"><InlineText text={block.label} /></div>
       <CardHint hint={block.hint} />
-      <div class="cb-attachment-picker">
+      <div class="sentix-attachment-picker">
         {place ? (
-          <div class="cb-card-answer">
+          <div class="sentix-card-answer">
             <span>{text("locationFound")}</span>
             <CheckIcon color="oklch(65% 0.15 150)" />
           </div>
         ) : null}
 
         {place ? (
-          <button type="button" class="cb-card-submit-wide" style={{ background: primaryColor }} onClick={() => onSubmit(place, text("locationSharedText"))}>
+          <button type="button" class="sentix-card-submit-wide" style={{ background: primaryColor }} onClick={() => onSubmit(place, text("locationSharedText"))}>
             {text("locationSend")}
           </button>
         ) : null}
 
         <button
           type="button"
-          class={place ? "cb-retry" : "cb-card-submit-wide"}
+          class={place ? "sentix-retry" : "sentix-card-submit-wide"}
           style={place ? { color: primaryColor, borderColor: primaryColor } : { background: primaryColor }}
           disabled={finding}
           onClick={findMe}
@@ -142,35 +142,35 @@ export function LocationCard({ block, answer, locked, primaryColor, strings, onS
         </button>
 
         {failure && (
-          <div class="cb-attachment-error" role="alert">
+          <div class="sentix-attachment-error" role="alert">
             {text(FAILURE_KEY[failure])}
           </div>
         )}
 
         {failure && (
           <form
-            class="cb-card-form"
+            class="sentix-card-form"
             onSubmit={(e) => {
               e.preventDefault();
               if (typedAddress !== "") onSubmit(typedAddress, typedAddress);
             }}
           >
             <input
-              class="cb-card-input"
+              class="sentix-card-input"
               type="text"
               value={address}
               placeholder={text("locationAddressPlaceholder")}
               maxLength={300}
               onInput={(e) => setAddress((e.target as HTMLInputElement).value)}
             />
-            <button type="submit" class="cb-card-submit" title="Send address" disabled={typedAddress === ""}>
+            <button type="submit" class="sentix-card-submit" title="Send address" disabled={typedAddress === ""}>
               <CheckIcon />
             </button>
           </form>
         )}
 
         {block.required === false && (
-          <button type="button" class="cb-retry" style={{ color: primaryColor, borderColor: primaryColor }} onClick={() => onSubmit(undefined, "")}>
+          <button type="button" class="sentix-retry" style={{ color: primaryColor, borderColor: primaryColor }} onClick={() => onSubmit(undefined, "")}>
             {text("locationSkip")}
           </button>
         )}

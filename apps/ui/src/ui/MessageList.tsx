@@ -59,13 +59,13 @@ export function MessageList({ transcript, agentIdentity, primaryColor, onAnswerB
   }, [transcript]);
 
   return (
-    <div class="cb-message-list" ref={listRef}>
+    <div class="sentix-message-list" ref={listRef}>
       {transcript.map((item) => (
         // One wrapper per item so the DOM children line up 1:1 with the transcript (an item
         // kind that renders nothing still leaves an empty wrapper), which is what lets the
         // effect above find the anchor by index. A plain block wrapper changes no layout: the
         // rows inside already fill the width.
-        <div key={item.id} class="cb-item">
+        <div key={item.id} class="sentix-item">
           <MessageItem item={item} agentIdentity={agentIdentity} primaryColor={primaryColor} onAnswerBlock={onAnswerBlock} onReviewFiles={onReviewFiles} attachments={attachments} onRetry={onRetry} strings={strings} />
         </div>
       ))}

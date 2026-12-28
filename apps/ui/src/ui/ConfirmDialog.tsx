@@ -15,14 +15,14 @@ interface ConfirmDialogProps {
  */
 export function ConfirmDialog({ message, primaryColor, onConfirm, onCancel }: ConfirmDialogProps) {
   return (
-    <div class="cb-confirm-overlay" role="alertdialog" aria-modal="true">
-      <div class="cb-confirm-card">
-        <div class="cb-confirm-message">{message}</div>
-        <div class="cb-confirm-actions">
-          <button type="button" class="cb-confirm-cancel" title="Keep chatting" onClick={onCancel}>
+    <div class="sentix-confirm-overlay" role="alertdialog" aria-modal="true">
+      <div class="sentix-confirm-card">
+        <div class="sentix-confirm-message">{message}</div>
+        <div class="sentix-confirm-actions">
+          <button type="button" class="sentix-confirm-cancel" title="Keep chatting" onClick={onCancel}>
             Keep chatting
           </button>
-          <button type="button" class="cb-confirm-end" title="End the conversation" style={{ background: primaryColor }} onClick={onConfirm}>
+          <button type="button" class="sentix-confirm-end" title="End the conversation" style={{ background: primaryColor }} onClick={onConfirm}>
             End chat
           </button>
         </div>

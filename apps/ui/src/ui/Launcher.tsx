@@ -16,7 +16,7 @@ export function Launcher({ primaryColor, position, onClick }: LauncherProps) {
   return (
     <button
       type="button"
-      class="cb-launcher"
+      class="sentix-launcher"
       style={{ [position === "bottom-right" ? "right" : "left"]: "24px", background: primaryColor }}
       onClick={onClick}
       title="Open chat"

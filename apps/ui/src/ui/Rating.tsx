@@ -24,18 +24,18 @@ export function Rating({ primaryColor, submitted, showFeedback, onSubmit }: Rati
   const [feedback, setFeedback] = useState("");
 
   if (submitted) {
-    return <div class="cb-rating cb-rating-done">Thanks for the feedback!</div>;
+    return <div class="sentix-rating sentix-rating-done">Thanks for the feedback!</div>;
   }
 
   return (
-    <div class="cb-rating">
-      <div class="cb-rating-prompt">How was this conversation?</div>
-      <div class="cb-rating-stars">
+    <div class="sentix-rating">
+      <div class="sentix-rating-prompt">How was this conversation?</div>
+      <div class="sentix-rating-stars">
         {[1, 2, 3, 4, 5].map((n) => (
           <button
             type="button"
             key={n}
-            class="cb-star-btn"
+            class="sentix-star-btn"
             title={`${n} star${n > 1 ? "s" : ""}`}
             aria-label={`${n} star${n > 1 ? "s" : ""}`}
             onMouseEnter={() => setHovered(n)}
@@ -47,10 +47,10 @@ export function Rating({ primaryColor, submitted, showFeedback, onSubmit }: Rati
         ))}
       </div>
       {selected !== null && (
-        <div class="cb-rating-form">
+        <div class="sentix-rating-form">
           {showFeedback && (
             <input
-              class="cb-rating-feedback"
+              class="sentix-rating-feedback"
               placeholder="Anything else to add? (optional)"
               value={feedback}
               onInput={(e) => setFeedback((e.target as HTMLInputElement).value)}
@@ -58,7 +58,7 @@ export function Rating({ primaryColor, submitted, showFeedback, onSubmit }: Rati
           )}
           <button
             type="button"
-            class="cb-rating-submit"
+            class="sentix-rating-submit"
             style={{ background: primaryColor }}
             onClick={() => onSubmit(selected as 1 | 2 | 3 | 4 | 5, feedback.trim() || undefined)}
           >

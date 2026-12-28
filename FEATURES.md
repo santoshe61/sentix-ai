@@ -868,12 +868,12 @@ allowed classes live in one place, `RICH_TEXT_CLASSES` in `@sentix-ai/protocol`.
 
 ### Theming (CSS variables)
 
-The widget reads its colours and sizes from CSS variables on `.cb-root`. Override any of them from
-your page; the defaults are declared inside `:where()`, so a plain `.cb-root { ... }` rule wins
-whatever the load order. To theme only dark mode, use `.cb-root.cb-dark { ... }`.
+The widget reads its colours and sizes from CSS variables on `.sentix-root`. Override any of them from
+your page; the defaults are declared inside `:where()`, so a plain `.sentix-root { ... }` rule wins
+whatever the load order. To theme only dark mode, use `.sentix-root.sentix-dark { ... }`.
 
 ```css
-.cb-root {
+.sentix-root {
   --sentix-color-red: #c0392b;
   --sentix-badge-radius: 4px;
 }
@@ -893,8 +893,8 @@ whatever the load order. To theme only dark mode, use `.cb-root.cb-dark { ... }`
 The older `--cb-*` names (`--cb-bg`, `--cb-text`, ...) were renamed to `--sentix-*` with no alias.
 `primaryColor` is still set in JavaScript.
 
-The rich-text classes the widget draws are `cb-md-muted`, `cb-md-red`, `cb-md-green`, `cb-md-blue`, `cb-md-badge` and
-`cb-md-h1` to `cb-md-h3`, and the hint lines use `cb-card-hint` and `cb-bubble-hint`. Prefer the variables above;
+The rich-text classes the widget draws are `sentix-md-muted`, `sentix-md-red`, `sentix-md-green`, `sentix-md-blue`, `sentix-md-badge` and
+`sentix-md-h1` to `sentix-md-h3`, and the hint lines use `sentix-card-hint` and `sentix-bubble-hint`. Prefer the variables above;
 these class names are there for a rule the variables cannot express.
 
 ---

@@ -33,7 +33,7 @@ interface WindowProps {
 
 /**
  * The conversation panel: header + message list + composer/rating footer. Rendered both as the
- * floating popup (`.cb-window-floating`) and inline in embedded mode (`.cb-window-embedded`) —
+ * floating popup (`.sentix-window-floating`) and inline in embedded mode (`.sentix-window-embedded`) —
  * same component either way, only the outer positioning class differs (see `App.tsx`), matching
  * `mode`/`fullscreen` being independent axes per the design doc → "## Method surface".
  */
@@ -57,7 +57,7 @@ export function Window({
   const formPending = lockInputOnFormRequest && hasPendingForm(state.transcript);
 
   return (
-    <div class="cb-window">
+    <div class="sentix-window">
       <Header
         agentIdentity={state.agentIdentity}
         agentState={state.agentState}

@@ -59,17 +59,17 @@ export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, 
   switch (item.kind) {
     case "system_notice":
       return (
-        <div class="cb-system-notice">
-          <span class="cb-divider" />
-          <span class="cb-system-notice-text">{item.text}</span>
-          <span class="cb-divider" />
+        <div class="sentix-system-notice">
+          <span class="sentix-divider" />
+          <span class="sentix-system-notice-text">{item.text}</span>
+          <span class="sentix-divider" />
         </div>
       );
 
     case "user_text":
       return (
-        <div class="cb-row cb-row-end">
-          <div class="cb-bubble cb-bubble-user" style={{ background: primaryColor }}>
+        <div class="sentix-row sentix-row-end">
+          <div class="sentix-bubble sentix-bubble-user" style={{ background: primaryColor }}>
             <FormattedText text={item.content} />
           </div>
         </div>
@@ -77,22 +77,22 @@ export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, 
 
     case "agent_text":
       return (
-        <div class="cb-row">
+        <div class="sentix-row">
           <AgentAvatar agentIdentity={agentIdentity} primaryColor={primaryColor} />
-          <div class="cb-bubble cb-bubble-agent">
+          <div class="sentix-bubble sentix-bubble-agent">
             <FormattedText text={item.content} />
-            {item.hint && <div class="cb-bubble-hint"><InlineText text={item.hint} /></div>}
+            {item.hint && <div class="sentix-bubble-hint"><InlineText text={item.hint} /></div>}
           </div>
         </div>
       );
 
     case "status":
       return (
-        <div class="cb-row">
+        <div class="sentix-row">
           <AgentAvatar agentIdentity={agentIdentity} primaryColor={primaryColor} />
-          <div class="cb-status-row">
-            <span class="cb-status-label">{item.label}</span>
-            <span class="cb-status-dots">
+          <div class="sentix-status-row">
+            <span class="sentix-status-label">{item.label}</span>
+            <span class="sentix-status-dots">
               <span />
               <span />
               <span />
@@ -103,7 +103,7 @@ export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, 
 
     case "ui_block":
       return (
-        <div class="cb-row">
+        <div class="sentix-row">
           <AgentAvatar agentIdentity={agentIdentity} primaryColor={primaryColor} />
           <UiBlockCard item={item} primaryColor={primaryColor} onAnswerBlock={onAnswerBlock} onReviewFiles={onReviewFiles} attachments={attachments} strings={strings} />
         </div>
@@ -114,12 +114,12 @@ export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, 
       // widget clears `retryable` as soon as any newer turn starts, so the button only ever
       // appears on the latest error.
       return (
-        <div class="cb-row">
+        <div class="sentix-row">
           <AgentAvatar agentIdentity={agentIdentity} primaryColor={primaryColor} />
-          <div class="cb-bubble cb-bubble-agent cb-bubble-error" role="alert">
+          <div class="sentix-bubble sentix-bubble-agent sentix-bubble-error" role="alert">
             <FormattedText text={item.message} />
             {item.retryable && onRetry && (
-              <button type="button" class="cb-retry" style={{ color: primaryColor, borderColor: primaryColor }} onClick={() => onRetry(item.id)}>
+              <button type="button" class="sentix-retry" style={{ color: primaryColor, borderColor: primaryColor }} onClick={() => onRetry(item.id)}>
                 {strings?.retryLabel ?? "Try again"}
               </button>
             )}
@@ -136,7 +136,7 @@ export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, 
 
 function AgentAvatar({ agentIdentity, primaryColor }: { agentIdentity: WidgetState["agentIdentity"]; primaryColor: string }) {
   return (
-    <div class="cb-avatar" style={{ background: `color-mix(in oklch, ${primaryColor} 14%, white)` }}>
+    <div class="sentix-avatar" style={{ background: `color-mix(in oklch, ${primaryColor} 14%, white)` }}>
       {agentIdentity.avatar ? (
         <img src={agentIdentity.avatar} alt="" width={18} height={18} style={{ borderRadius: "50%" }} />
       ) : (
@@ -268,11 +268,11 @@ function UiBlockCard({
         // a save, not a navigation, for every URL scheme that supports it; `target`/`rel` stay
         // as a fallback for the rare case (e.g. a cross-origin URL without the right headers)
         // where a browser ignores `download` and falls back to navigating.
-        <a class="cb-card cb-download-card" href={b.url} download={b.filename} target="_blank" rel="noopener noreferrer" title={`Download ${b.filename}`}>
+        <a class="sentix-card sentix-download-card" href={b.url} download={b.filename} target="_blank" rel="noopener noreferrer" title={`Download ${b.filename}`}>
           <DownloadIcon />
-          <div class="cb-download-info">
-            <div class="cb-card-label">{b.filename}</div>
-            <div class="cb-card-hint">{formatBytes(b.size)}</div>
+          <div class="sentix-download-info">
+            <div class="sentix-card-label">{b.filename}</div>
+            <div class="sentix-card-hint">{formatBytes(b.size)}</div>
           </div>
         </a>
       );
@@ -285,8 +285,8 @@ function UiBlockCard({
       const href = safeLinkUrl(b.url);
       if (!href) {
         return (
-          <div class="cb-card">
-            <div class="cb-card-hint">{strings?.linkButtonBlocked ?? "This link can't be opened."}</div>
+          <div class="sentix-card">
+            <div class="sentix-card-hint">{strings?.linkButtonBlocked ?? "This link can't be opened."}</div>
           </div>
         );
       }
@@ -294,14 +294,14 @@ function UiBlockCard({
       // `display: "text"` is an ordinary text link in the conversation, not a filled button.
       if (b.display === "text") {
         return (
-          <a class="cb-link-text" href={href} target={newTab ? "_blank" : "_self"} rel="noopener noreferrer" style={{ color: primaryColor }}>
+          <a class="sentix-link-text" href={href} target={newTab ? "_blank" : "_self"} rel="noopener noreferrer" style={{ color: primaryColor }}>
             {b.label}
           </a>
         );
       }
       return (
         <a
-          class="cb-link-button"
+          class="sentix-link-button"
           href={href}
           target={newTab ? "_blank" : "_self"}
           rel="noopener noreferrer"
@@ -317,8 +317,8 @@ function UiBlockCard({
       // fallback per the design doc → "## Protocol versioning & compatibility": render
       // something safe rather than crash the whole message list.
       return (
-        <div class="cb-card">
-          <div class="cb-card-hint">This message contains content this version can't display.</div>
+        <div class="sentix-card">
+          <div class="sentix-card-hint">This message contains content this version can't display.</div>
         </div>
       );
   }
@@ -438,19 +438,19 @@ function TextInputCard({
   };
 
   return (
-    <div class="cb-card">
-      <div class="cb-card-label"><InlineText text={label} /></div>
+    <div class="sentix-card">
+      <div class="sentix-card-label"><InlineText text={label} /></div>
       {!locked && <CardHint hint={block.hint} />}
       {locked ? (
-        <div class="cb-card-answer">
+        <div class="sentix-card-answer">
           <span>{answer}</span>
           <CheckIcon color="oklch(65% 0.15 150)" />
         </div>
       ) : (
-        <form ref={formRef} class={`cb-card-form${isMultiline ? " cb-card-form-multiline" : ""}`} onSubmit={submit}>
+        <form ref={formRef} class={`sentix-card-form${isMultiline ? " sentix-card-form-multiline" : ""}`} onSubmit={submit}>
           {isMultiline ? (
             <textarea
-              class="cb-card-input cb-card-textarea"
+              class="sentix-card-input sentix-card-textarea"
               value={value}
               placeholder={placeholder}
               rows={3}
@@ -460,24 +460,24 @@ function TextInputCard({
               onInput={(e) => setValue((e.target as HTMLTextAreaElement).value)}
             />
           ) : isRange ? (
-            <div class="cb-card-range">
+            <div class="sentix-card-range">
               <input
                 type="range"
-                class="cb-card-range-input"
+                class="sentix-card-range-input"
                 value={value}
                 min={min ?? 0}
                 max={max ?? 100}
                 step={step ?? 1}
                 onInput={(e) => setValue((e.target as HTMLInputElement).value)}
               />
-              <span class="cb-card-range-value">{value}</span>
+              <span class="sentix-card-range-value">{value}</span>
             </div>
           ) : isTelSplit ? (
             // Split horizontally — STD/country code, then the number — because that's how a
             // phone number is actually entered, not as one undifferentiated digit string.
-            <div class="cb-card-tel">
+            <div class="sentix-card-tel">
               <input
-                class="cb-card-input cb-card-tel-code"
+                class="sentix-card-input sentix-card-tel-code"
                 type="tel"
                 value={telCode}
                 placeholder="+91"
@@ -487,7 +487,7 @@ function TextInputCard({
                 onInput={(e) => setTelCode((e.target as HTMLInputElement).value)}
               />
               <input
-                class="cb-card-input cb-card-tel-number"
+                class="sentix-card-input sentix-card-tel-number"
                 type="tel"
                 value={telNumber}
                 placeholder={placeholder ?? "Phone number"}
@@ -502,7 +502,7 @@ function TextInputCard({
           ) : (
             <input
               ref={inputRef}
-              class="cb-card-input"
+              class="sentix-card-input"
               type={htmlInputType}
               inputMode={isMobile ? "numeric" : undefined}
               value={value}
@@ -517,12 +517,12 @@ function TextInputCard({
               onInput={(e) => setValue((e.target as HTMLInputElement).value)}
             />
           )}
-          <button type="submit" class="cb-card-submit" title={issue ? issue.message : "Submit"} disabled={issue !== null}>
+          <button type="submit" class="sentix-card-submit" title={issue ? issue.message : "Submit"} disabled={issue !== null}>
             <CheckIcon />
           </button>
         </form>
       )}
-      {locked && <div class="cb-card-footnote">Submitted · locked</div>}
+      {locked && <div class="sentix-card-footnote">Submitted · locked</div>}
     </div>
   );
 }
@@ -582,20 +582,20 @@ function OptionsCard({
   };
 
   return (
-    <div class="cb-card cb-card-options">
-      <div class="cb-card-label">
+    <div class="sentix-card sentix-card-options">
+      <div class="sentix-card-label">
         <InlineText text={label} />
         {multiple ? " · choose one or more" : ""}
       </div>
       {!locked && <CardHint hint={block.hint} />}
-      <div class="cb-options-list">
+      <div class="sentix-options-list">
         {options.map((option) => {
           const active = isSelected(option.value);
           return (
             <button
               type="button"
               key={option.value}
-              class={`cb-option${active ? " cb-option-active" : ""}${locked && !active ? " cb-option-dimmed" : ""}`}
+              class={`sentix-option${active ? " sentix-option-active" : ""}${locked && !active ? " sentix-option-dimmed" : ""}`}
               style={active ? { borderColor: primaryColor, color: primaryColor, background: `color-mix(in oklch, ${primaryColor} 12%, white)` } : undefined}
               disabled={locked}
               title={active ? `Selected: ${option.label}` : option.label}
@@ -605,13 +605,13 @@ function OptionsCard({
               {/* Multi-select gets a checkbox-shaped indicator, single-select a radio-shaped
                   one — the option list looks distinguishably "pick many" vs "pick one" even
                   before the user touches anything. */}
-              <span class={`cb-option-mark${multiple ? " cb-option-mark-box" : " cb-option-mark-radio"}${active ? " cb-option-mark-active" : ""}`} style={active ? { borderColor: primaryColor, background: multiple ? primaryColor : "transparent" } : undefined}>
-                {active && (multiple ? <CheckIcon size={11} color="white" /> : <span class="cb-option-mark-dot" style={{ background: primaryColor }} />)}
+              <span class={`sentix-option-mark${multiple ? " sentix-option-mark-box" : " sentix-option-mark-radio"}${active ? " sentix-option-mark-active" : ""}`} style={active ? { borderColor: primaryColor, background: multiple ? primaryColor : "transparent" } : undefined}>
+                {active && (multiple ? <CheckIcon size={11} color="white" /> : <span class="sentix-option-mark-dot" style={{ background: primaryColor }} />)}
               </span>
-              <span class="cb-option-label">
+              <span class="sentix-option-label">
                 {option.label}
                 {/* Optional muted second line (e.g. a one-sentence explanation of the choice). */}
-                {option.description && <span class="cb-option-description">{option.description}</span>}
+                {option.description && <span class="sentix-option-description">{option.description}</span>}
               </span>
             </button>
           );
@@ -620,7 +620,7 @@ function OptionsCard({
       {multiple && !locked && (
         <button
           type="button"
-          class="cb-card-submit-wide"
+          class="sentix-card-submit-wide"
           title={issue ? issue.message : "Confirm selection"}
           disabled={issue !== null}
           style={{ background: primaryColor }}
@@ -640,7 +640,7 @@ function OptionsCard({
       {prefilledOption && !locked && answer === undefined && (
         <button
           type="button"
-          class="cb-card-submit-wide"
+          class="sentix-card-submit-wide"
           title={`Confirm: ${prefilledOption.label}`}
           style={{ background: primaryColor }}
           onClick={() => onSubmit(prefilledOption.value, prefilledOption.label)}
@@ -823,39 +823,39 @@ function AttachmentCard({
   const showPicker = remainingSlots === undefined || remainingSlots > 0;
 
   return (
-    <div class="cb-card">
-      <div class="cb-card-label"><InlineText text={label} /></div>
+    <div class="sentix-card">
+      <div class="sentix-card-label"><InlineText text={label} /></div>
       {!locked && <CardHint hint={block.hint} />}
       {locked ? (
         previews.length > 0 ? (
           // Same component instance survived the lock transition (see the OptionsCard fix's
           // comment on why that matters) — real thumbnails are still available.
-          <div class="cb-attachment-thumbs">
+          <div class="sentix-attachment-thumbs">
             {previews.map((p) => (
               <AttachmentThumb key={p.file.name} preview={p} />
             ))}
           </div>
         ) : (
-          <div class="cb-card-answer">
+          <div class="sentix-card-answer">
             <span>{(answer ?? []).join(", ")}</span>
             <CheckIcon color="oklch(65% 0.15 150)" />
           </div>
         )
       ) : (
-        <div class="cb-attachment-picker">
+        <div class="sentix-attachment-picker">
           {previews.length > 0 && (
-            <div class="cb-attachment-thumbs">
+            <div class="sentix-attachment-thumbs">
               {previews.map((p) => (
                 <AttachmentThumb key={p.file.name} preview={p} onRemove={() => removeFile(p)} />
               ))}
             </div>
           )}
           {showPicker ? (
-            <label class="cb-attachment-choose" title="Choose file(s)">
+            <label class="sentix-attachment-choose" title="Choose file(s)">
               <input
                 key={filePickerKey.current}
                 type="file"
-                class="cb-attachment-input"
+                class="sentix-attachment-input"
                 accept={acceptAttr}
                 multiple={multiple}
                 onChange={(e) => handleFiles((e.target as HTMLInputElement).files)}
@@ -863,19 +863,19 @@ function AttachmentCard({
               Choose file{multiple ? "s" : ""}
             </label>
           ) : (
-            <div class="cb-card-hint">Maximum reached — remove a file to choose another.</div>
+            <div class="sentix-card-hint">Maximum reached — remove a file to choose another.</div>
           )}
-          <div class="cb-card-hint">
+          <div class="sentix-card-hint">
             Accepts {Array.isArray(accept) ? accept.join(", ") : accept}
             {multiple ? " · multiple files" : ""}
             {effectiveMaxFiles ? ` · up to ${effectiveMaxFiles}` : ""}
             {maxSizeMB ? ` · max ${maxSizeMB} MB each` : ""}
           </div>
-          {error && <div class="cb-attachment-error">{error}</div>}
+          {error && <div class="sentix-attachment-error">{error}</div>}
           {(previews.length > 0 || block.required === false) && (
             <button
               type="button"
-              class="cb-card-submit-wide"
+              class="sentix-card-submit-wide"
               title={issue ? issue.message : "Send file(s)"}
               style={{ background: primaryColor }}
               disabled={combining || issue !== null}
@@ -892,7 +892,7 @@ function AttachmentCard({
           )}
         </div>
       )}
-      {locked && <div class="cb-card-footnote">Sent · locked</div>}
+      {locked && <div class="sentix-card-footnote">Sent · locked</div>}
     </div>
   );
 }
@@ -900,20 +900,20 @@ function AttachmentCard({
 function AttachmentThumb({ preview, onRemove }: { preview: AttachmentPreview; onRemove?: () => void }) {
   const extension = preview.file.name.split(".").pop()?.toUpperCase() ?? "FILE";
   return (
-    <div class="cb-attachment-thumb" title={preview.file.name}>
-      <div class="cb-attachment-thumb-image-wrap">
+    <div class="sentix-attachment-thumb" title={preview.file.name}>
+      <div class="sentix-attachment-thumb-image-wrap">
         {preview.previewUrl ? (
-          <img src={preview.previewUrl} alt={preview.file.name} class="cb-attachment-thumb-img" />
+          <img src={preview.previewUrl} alt={preview.file.name} class="sentix-attachment-thumb-img" />
         ) : (
-          <div class="cb-attachment-thumb-badge">{extension}</div>
+          <div class="sentix-attachment-thumb-badge">{extension}</div>
         )}
         {onRemove && (
-          <button type="button" class="cb-attachment-thumb-remove" title="Remove file" aria-label="Remove file" onClick={onRemove}>
+          <button type="button" class="sentix-attachment-thumb-remove" title="Remove file" aria-label="Remove file" onClick={onRemove}>
             <CloseIcon size={10} color="white" />
           </button>
         )}
       </div>
-      <div class="cb-attachment-thumb-name">{preview.file.name}</div>
+      <div class="sentix-attachment-thumb-name">{preview.file.name}</div>
     </div>
   );
 }

@@ -26,8 +26,8 @@ export interface AppProps {
 export function App({ widget, store, config }: AppProps) {
   const state = useWidgetState(store);
   const primaryColor = config.appearance.primaryColor ?? "#6D5EF5";
-  const themeClass = config.appearance.theme === "dark" ? "cb-dark" : config.appearance.theme === "light" ? "cb-light" : "cb-auto";
-  const positionClass = state.mode === "floating" ? (config.appearance.position === "bottom-left" ? "cb-pos-left" : "cb-pos-right") : "";
+  const themeClass = config.appearance.theme === "dark" ? "sentix-dark" : config.appearance.theme === "light" ? "sentix-light" : "sentix-auto";
+  const positionClass = state.mode === "floating" ? (config.appearance.position === "bottom-left" ? "sentix-pos-left" : "sentix-pos-right") : "";
 
   const windowNode = (
     <Window
@@ -48,20 +48,20 @@ export function App({ widget, store, config }: AppProps) {
 
   if (state.fullscreen) {
     return (
-      <div class={`cb-root ${themeClass}`}>
-        <div class="cb-fullscreen-overlay">{windowNode}</div>
+      <div class={`sentix-root ${themeClass}`}>
+        <div class="sentix-fullscreen-overlay">{windowNode}</div>
       </div>
     );
   }
 
   if (state.mode === "embedded") {
-    return <div class={`cb-root ${themeClass} cb-embedded`}>{windowNode}</div>;
+    return <div class={`sentix-root ${themeClass} sentix-embedded`}>{windowNode}</div>;
   }
 
   return (
-    <div class={`cb-root ${themeClass}`}>
+    <div class={`sentix-root ${themeClass}`}>
       {state.windowOpen ? (
-        <div class={`cb-floating-window ${positionClass}`}>{windowNode}</div>
+        <div class={`sentix-floating-window ${positionClass}`}>{windowNode}</div>
       ) : (
         <Launcher primaryColor={primaryColor} position={config.appearance.position ?? "bottom-right"} onClick={() => widget.openWindow()} />
       )}

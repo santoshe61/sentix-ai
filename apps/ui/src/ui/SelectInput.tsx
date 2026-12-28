@@ -77,9 +77,9 @@ export function SelectCard({ block, answer, locked, primaryColor, strings, onSub
   // ---- Locked: show what was answered ---------------------------------------------------
   if (locked) {
     return (
-      <div class="cb-card cb-card-options">
-        <div class="cb-card-label"><InlineText text={label} /></div>
-        <div class="cb-card-answer">
+      <div class="sentix-card sentix-card-options">
+        <div class="sentix-card-label"><InlineText text={label} /></div>
+        <div class="sentix-card-answer">
           <span>{picked.map(labelOf).join(", ")}</span>
           <CheckIcon color="oklch(65% 0.15 150)" />
         </div>
@@ -90,12 +90,12 @@ export function SelectCard({ block, answer, locked, primaryColor, strings, onSub
   // ---- Single, not searchable: the native dropdown --------------------------------------
   if (!multiple && !searchable) {
     return (
-      <div class="cb-card cb-card-options">
-        <div class="cb-card-label"><InlineText text={label} /></div>
+      <div class="sentix-card sentix-card-options">
+        <div class="sentix-card-label"><InlineText text={label} /></div>
         <CardHint hint={block.hint} />
-        <form class="cb-card-form" onSubmit={submit}>
+        <form class="sentix-card-form" onSubmit={submit}>
           <select
-            class="cb-card-select"
+            class="sentix-card-select"
             aria-label={label}
             value={picked[0] ?? ""}
             onChange={(e) => setPending(toList((e.target as HTMLSelectElement).value))}
@@ -110,7 +110,7 @@ export function SelectCard({ block, answer, locked, primaryColor, strings, onSub
               </option>
             ))}
           </select>
-          <button type="submit" class="cb-card-submit" title="Submit" disabled={!canSubmit}>
+          <button type="submit" class="sentix-card-submit" title="Submit" disabled={!canSubmit}>
             <CheckIcon />
           </button>
         </form>
@@ -162,25 +162,25 @@ export function SelectCard({ block, answer, locked, primaryColor, strings, onSub
     if (!wrapperRef.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
   };
 
-  const listId = `cb-combo-${label.replace(/\W+/g, "-")}`;
+  const listId = `sentix-combo-${label.replace(/\W+/g, "-")}`;
 
   return (
-    <div class="cb-card cb-card-options">
-      <div class="cb-card-label">
+    <div class="sentix-card sentix-card-options">
+      <div class="sentix-card-label">
         <InlineText text={label} />
         {multiple ? " · choose one or more" : ""}
       </div>
       <CardHint hint={block.hint} />
       <form onSubmit={submit}>
-        <div class="cb-combo" ref={wrapperRef} onFocusOut={onFocusOut}>
-          <div class="cb-combo-box">
+        <div class="sentix-combo" ref={wrapperRef} onFocusOut={onFocusOut}>
+          <div class="sentix-combo-box">
             {multiple &&
               picked.map((value) => (
-                <span class="cb-pill" key={value}>
+                <span class="sentix-pill" key={value}>
                   {labelOf(value)}
                   <button
                     type="button"
-                    class="cb-pill-remove"
+                    class="sentix-pill-remove"
                     title={`Remove ${labelOf(value)}`}
                     aria-label={`Remove ${labelOf(value)}`}
                     onClick={() => setPending((prev) => prev.filter((v) => v !== value))}
@@ -190,7 +190,7 @@ export function SelectCard({ block, answer, locked, primaryColor, strings, onSub
                 </span>
               ))}
             <input
-              class="cb-combo-input"
+              class="sentix-combo-input"
               role="combobox"
               aria-label={label}
               aria-expanded={open}
@@ -212,8 +212,8 @@ export function SelectCard({ block, answer, locked, primaryColor, strings, onSub
             />
           </div>
           {open && (
-            <ul class="cb-combo-list" role="listbox" id={listId} aria-multiselectable={multiple}>
-              {shown.length === 0 && <li class="cb-combo-empty">{strings?.selectNoMatches ?? "No matches"}</li>}
+            <ul class="sentix-combo-list" role="listbox" id={listId} aria-multiselectable={multiple}>
+              {shown.length === 0 && <li class="sentix-combo-empty">{strings?.selectNoMatches ?? "No matches"}</li>}
               {shown.map((option, index) => {
                 const selected = picked.includes(option.value);
                 return (
@@ -221,7 +221,7 @@ export function SelectCard({ block, answer, locked, primaryColor, strings, onSub
                     key={option.value}
                     role="option"
                     aria-selected={selected}
-                    class={`cb-combo-option${selected ? " cb-combo-option-selected" : ""}${index === active ? " cb-combo-option-active" : ""}`}
+                    class={`sentix-combo-option${selected ? " sentix-combo-option-selected" : ""}${index === active ? " sentix-combo-option-active" : ""}`}
                     // mousedown, not click: it runs before the text box loses focus, so the
                     // list is still open when the tap lands.
                     onMouseDown={(e) => {
@@ -237,7 +237,7 @@ export function SelectCard({ block, answer, locked, primaryColor, strings, onSub
             </ul>
           )}
         </div>
-        <button type="submit" class="cb-card-submit-wide" title="Submit" style={{ background: primaryColor }} disabled={!canSubmit}>
+        <button type="submit" class="sentix-card-submit-wide" title="Submit" style={{ background: primaryColor }} disabled={!canSubmit}>
           Submit{multiple && picked.length > 0 ? ` (${picked.length})` : ""}
         </button>
       </form>

@@ -101,38 +101,38 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
   /** Keys of the fields the user has changed or left, whose problems may now be shown. */
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   /** Makes the radio buttons of this card a group of their own, apart from other forms on the page. */
-  const [groupId] = useState(() => `cb-form-${Math.random().toString(36).slice(2)}`);
+  const [groupId] = useState(() => `sentix-form-${Math.random().toString(36).slice(2)}`);
 
   if (fields.length === 0) {
     return (
-      <div class="cb-card">
-        <div class="cb-card-label"><InlineText text={block.label} /></div>
+      <div class="sentix-card">
+        <div class="sentix-card-label"><InlineText text={block.label} /></div>
         <CardHint hint={block.hint} />
-        <div class="cb-form-note">{text("formWhatsAppOnly")}</div>
+        <div class="sentix-form-note">{text("formWhatsAppOnly")}</div>
       </div>
     );
   }
 
   if (locked) {
     return (
-      <div class="cb-card">
-        <div class="cb-card-label"><InlineText text={block.label} /></div>
+      <div class="sentix-card">
+        <div class="sentix-card-label"><InlineText text={block.label} /></div>
         {answer ? (
-          <div class="cb-form-answers">
+          <div class="sentix-form-answers">
             {fields.map((field) => (
               <div key={field.key}>
-                <span class="cb-form-answer-label">{field.label}: </span>
+                <span class="sentix-form-answer-label">{field.label}: </span>
                 {describeAnswer(field, answer[field.key])}
               </div>
             ))}
           </div>
         ) : (
-          <div class="cb-card-answer">
+          <div class="sentix-card-answer">
             <span>—</span>
             <CheckIcon color="oklch(65% 0.15 150)" />
           </div>
         )}
-        <div class="cb-card-footnote">{answer ? "Submitted · locked" : "Skipped · locked"}</div>
+        <div class="sentix-card-footnote">{answer ? "Submitted · locked" : "Skipped · locked"}</div>
       </div>
     );
   }
@@ -167,9 +167,9 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
       if (options.multiple) {
         const picked = Array.isArray(value) ? value : [];
         return (
-          <div class="cb-form-choices">
+          <div class="sentix-form-choices">
             {options.options.map((option) => (
-              <label key={option.value} class="cb-form-choice">
+              <label key={option.value} class="sentix-form-choice">
                 <input
                   type="checkbox"
                   checked={picked.includes(option.value)}
@@ -177,7 +177,7 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
                 />
                 <span>
                   {option.label}
-                  {option.description && <span class="cb-option-description">{option.description}</span>}
+                  {option.description && <span class="sentix-option-description">{option.description}</span>}
                 </span>
               </label>
             ))}
@@ -188,8 +188,8 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
       // A long list, or one the author asked to be a dropdown, is a dropdown; a short one is radio buttons.
       if (options.display === "select" || options.options.length > 6) {
         return (
-          <div class="cb-form-control">
-            <select class="cb-card-select" value={chosen} onChange={(e) => setValue(field.key, (e.target as HTMLSelectElement).value)}>
+          <div class="sentix-form-control">
+            <select class="sentix-card-select" value={chosen} onChange={(e) => setValue(field.key, (e.target as HTMLSelectElement).value)}>
               <option value="">—</option>
               {options.options.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -201,13 +201,13 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
         );
       }
       return (
-        <div class="cb-form-choices">
+        <div class="sentix-form-choices">
           {options.options.map((option) => (
-            <label key={option.value} class="cb-form-choice">
+            <label key={option.value} class="sentix-form-choice">
               <input type="radio" name={`${groupId}-${field.key}`} checked={chosen === option.value} onChange={() => setValue(field.key, option.value)} />
               <span>
                 {option.label}
-                {option.description && <span class="cb-option-description">{option.description}</span>}
+                {option.description && <span class="sentix-option-description">{option.description}</span>}
               </span>
             </label>
           ))}
@@ -220,9 +220,9 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
     const stringValue = typeof value === "string" ? value : "";
     if (input.inputType === "multiline") {
       return (
-        <div class="cb-form-control">
+        <div class="sentix-form-control">
           <textarea
-            class="cb-card-input cb-card-textarea"
+            class="sentix-card-input sentix-card-textarea"
             value={stringValue}
             placeholder={input.placeholder}
             rows={3}
@@ -235,9 +235,9 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
     }
     const htmlType = input.inputType === "tel" || input.inputType === "mobile" ? "tel" : input.inputType && NATIVE_INPUT_TYPES.has(input.inputType) ? input.inputType : "text";
     return (
-      <div class="cb-form-control">
+      <div class="sentix-form-control">
         <input
-          class="cb-card-input"
+          class="sentix-card-input"
           type={htmlType}
           value={stringValue}
           placeholder={input.placeholder}
@@ -253,11 +253,11 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
   };
 
   return (
-    <div class="cb-card">
-      <div class="cb-card-label"><InlineText text={block.label} /></div>
+    <div class="sentix-card">
+      <div class="sentix-card-label"><InlineText text={block.label} /></div>
       <CardHint hint={block.hint} />
       <form
-        class="cb-form"
+        class="sentix-form"
         // The fields are checked by `validateAnswer`, which is stricter than the browser's own bubbles.
         noValidate
         onSubmit={(e) => {
@@ -268,26 +268,26 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
         {fields.map((field) => {
           const problem = problemOf(field);
           return (
-            <div key={field.key} class="cb-form-field">
-              <div class="cb-form-field-label">
+            <div key={field.key} class="sentix-form-field">
+              <div class="sentix-form-field-label">
                 <InlineText text={field.label} />
                 {field.required === false ? " (optional)" : ""}
               </div>
               <CardHint hint={field.hint} />
               {renderControl(field)}
               {problem && (
-                <div class="cb-form-error" role="alert">
+                <div class="sentix-form-error" role="alert">
                   {problem}
                 </div>
               )}
             </div>
           );
         })}
-        <button type="submit" class="cb-card-submit-wide" style={{ background: primaryColor }} title={issue ? issue.message : text("formSubmit")} disabled={issue !== null || nothingEntered}>
+        <button type="submit" class="sentix-card-submit-wide" style={{ background: primaryColor }} title={issue ? issue.message : text("formSubmit")} disabled={issue !== null || nothingEntered}>
           {text("formSubmit")}
         </button>
         {block.required === false && (
-          <button type="button" class="cb-retry" style={{ color: primaryColor, borderColor: primaryColor }} onClick={() => onSubmit(undefined, "")}>
+          <button type="button" class="sentix-retry" style={{ color: primaryColor, borderColor: primaryColor }} onClick={() => onSubmit(undefined, "")}>
             {text("formSkip")}
           </button>
         )}

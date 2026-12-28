@@ -38,29 +38,29 @@ export function Header({
 }: HeaderProps) {
   const statusLabel = agentState?.label ?? agentDescription ?? "AI Assistant";
   return (
-    <div class="cb-header">
-      <div class="cb-header-avatar" style={{ background: `color-mix(in oklch, ${primaryColor} 14%, white)`, borderColor: `color-mix(in oklch, ${primaryColor} 35%, white)` }}>
+    <div class="sentix-header">
+      <div class="sentix-header-avatar" style={{ background: `color-mix(in oklch, ${primaryColor} 14%, white)`, borderColor: `color-mix(in oklch, ${primaryColor} 35%, white)` }}>
         {agentIdentity.avatar ? (
           <img src={agentIdentity.avatar} alt="" width={22} height={22} style={{ borderRadius: "50%" }} />
         ) : (
           <ChatBubbleIcon size={18} color={primaryColor} />
         )}
       </div>
-      <div class="cb-header-text">
-        <div class="cb-header-name">{agentIdentity.name}</div>
-        <div class="cb-header-status">
-          <span class="cb-status-dot" />
+      <div class="sentix-header-text">
+        <div class="sentix-header-name">{agentIdentity.name}</div>
+        <div class="sentix-header-status">
+          <span class="sentix-status-dot" />
           <span>{statusLabel}</span>
         </div>
       </div>
       {!ended && (
-        <button type="button" class="cb-btn-ghost" title="End chat" aria-label="End chat" onClick={onRequestEndConversation}>
+        <button type="button" class="sentix-btn-ghost" title="End chat" aria-label="End chat" onClick={onRequestEndConversation}>
           <EndChatIcon size={15} />
         </button>
       )}
       <button
         type="button"
-        class="cb-btn-ghost"
+        class="sentix-btn-ghost"
         title={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
         aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
         onClick={fullscreen ? onExitFullscreen : onEnterFullscreen}
@@ -68,7 +68,7 @@ export function Header({
         {fullscreen ? <CollapseIcon /> : <ExpandIcon />}
       </button>
       {mode === "floating" && (
-        <button type="button" class="cb-btn-ghost" title="Close window" aria-label="Close window" onClick={onCloseWindow}>
+        <button type="button" class="sentix-btn-ghost" title="Close window" aria-label="Close window" onClick={onCloseWindow}>
           <CloseIcon />
         </button>
       )}

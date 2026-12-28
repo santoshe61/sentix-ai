@@ -7,7 +7,7 @@ import { SendIcon } from "./icons.js";
  *  count on every short message would just be visual noise for the overwhelming common case. */
 const TOKEN_COUNTER_THRESHOLD = 0.8;
 
-/** Line-height the `<textarea>` below is styled with (`.cb-composer-textarea` in `styles.ts`) —
+/** Line-height the `<textarea>` below is styled with (`.sentix-composer-textarea` in `styles.ts`) —
  *  kept as a constant here too since the auto-grow effect needs to compute a pixel cap from it,
  *  not just leave sizing entirely to CSS. Must stay in sync with that rule. */
 const COMPOSER_LINE_HEIGHT_PX = 20;
@@ -84,12 +84,12 @@ export function Composer({ locked, agentName, primaryColor, placeholder, lockedP
   };
 
   return (
-    <div class="cb-composer-wrap">
-      <div class="cb-composer">
-        <div class={`cb-composer-input-wrap${locked ? " cb-composer-locked" : ""}`}>
+    <div class="sentix-composer-wrap">
+      <div class="sentix-composer">
+        <div class={`sentix-composer-input-wrap${locked ? " sentix-composer-locked" : ""}`}>
           <textarea
             ref={textareaRef}
-            class="cb-composer-input cb-composer-textarea"
+            class="sentix-composer-input sentix-composer-textarea"
             rows={1}
             value={locked ? "" : value}
             disabled={locked}
@@ -105,14 +105,14 @@ export function Composer({ locked, agentName, primaryColor, placeholder, lockedP
             }}
           />
           {!locked && showTokenCounter && (
-            <div class={`cb-composer-token-counter${overLimit ? " cb-composer-token-counter-over" : ""}`}>
+            <div class={`sentix-composer-token-counter${overLimit ? " sentix-composer-token-counter-over" : ""}`}>
               {estimatedTokens}/{maxUserInputTokens}
             </div>
           )}
         </div>
         <button
           type="button"
-          class="cb-composer-send"
+          class="sentix-composer-send"
           style={!locked && !overLimit && value.trim() ? { background: primaryColor } : undefined}
           disabled={locked || overLimit || !value.trim()}
           title={overLimit ? "Message is too long" : "Send message"}

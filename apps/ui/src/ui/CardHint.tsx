@@ -11,5 +11,5 @@ import { InlineText } from "./FormattedText.js";
  */
 export function CardHint({ hint }: { hint?: string }) {
   if (!hint) return null;
-  return <div class="cb-card-hint cb-card-hint-under"><InlineText text={hint} /></div>;
+  return <div class="sentix-card-hint sentix-card-hint-under"><InlineText text={hint} /></div>;
 }

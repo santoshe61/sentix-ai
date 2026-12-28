@@ -24,7 +24,7 @@ function renderBlock(block: MarkdownBlock, key: number) {
   switch (block.kind) {
     case "paragraph":
       return (
-        <p class="cb-md-p" key={key}>
+        <p class="sentix-md-p" key={key}>
           {block.lines.map((segments, lineIndex) => (
             <Fragment key={lineIndex}>
               {lineIndex > 0 && "\n"}
@@ -42,7 +42,7 @@ function renderBlock(block: MarkdownBlock, key: number) {
       const level = Math.min(Math.max(block.level, 1), 3);
       const Tag = `h${level}` as "h1" | "h2" | "h3";
       return (
-        <Tag class={`cb-md-heading cb-md-h${level}`} key={key}>
+        <Tag class={`sentix-md-heading sentix-md-h${level}`} key={key}>
           {block.segments.map((segment, segmentIndex) => renderSegment(segment, segmentIndex))}
         </Tag>
       );
@@ -51,7 +51,7 @@ function renderBlock(block: MarkdownBlock, key: number) {
     case "list": {
       const ListTag = (block.ordered ? "ol" : "ul") as "ol" | "ul";
       return (
-        <ListTag class="cb-md-list" key={key}>
+        <ListTag class="sentix-md-list" key={key}>
           {block.items.map((item, itemIndex) => (
             <li key={itemIndex}>{item.map((segment, segmentIndex) => renderSegment(segment, segmentIndex))}</li>
           ))}
@@ -61,8 +61,8 @@ function renderBlock(block: MarkdownBlock, key: number) {
 
     case "table":
       return (
-        <div class="cb-md-table-wrap" key={key}>
-          <table class="cb-md-table">
+        <div class="sentix-md-table-wrap" key={key}>
+          <table class="sentix-md-table">
             <thead>
               <tr>
                 {block.header.map((cell, cellIndex) => (
@@ -89,14 +89,14 @@ function renderBlock(block: MarkdownBlock, key: number) {
 
     case "code":
       return (
-        <pre class="cb-md-code" key={key}>
+        <pre class="sentix-md-code" key={key}>
           <code>{block.code}</code>
         </pre>
       );
 
     case "quote":
       return (
-        <blockquote class="cb-md-quote" key={key}>
+        <blockquote class="sentix-md-quote" key={key}>
           {block.lines.map((segments, lineIndex) => (
             <Fragment key={lineIndex}>
               {lineIndex > 0 && "\n"}
@@ -107,7 +107,7 @@ function renderBlock(block: MarkdownBlock, key: number) {
       );
 
     case "hr":
-      return <hr class="cb-md-hr" key={key} />;
+      return <hr class="sentix-md-hr" key={key} />;
   }
 }
 
@@ -125,9 +125,9 @@ function renderSegment(segment: FormatSegment, key: number) {
     case "strike":
       return <s key={key}>{renderChildren(segment)}</s>;
     case "span":
-      // One `cb-md-<name>` class per known style, each backed by a documented CSS variable.
+      // One `sentix-md-<name>` class per known style, each backed by a documented CSS variable.
       return (
-        <span key={key} class={segment.classes.map((name) => `cb-md-${name}`).join(" ")}>
+        <span key={key} class={segment.classes.map((name) => `sentix-md-${name}`).join(" ")}>
           {segment.children.map((child, index) => renderSegment(child, index))}
         </span>
       );

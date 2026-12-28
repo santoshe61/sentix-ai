@@ -250,7 +250,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     // Fills whatever it's mounted into. In floating mode this is inert — the launcher/popup are
     // position: fixed and escape this box entirely, and document.body has no defined height for
     // a 100% child to resolve against anyway. In embedded mode it's load-bearing: without it,
-    // this wrapper (and everything percentage-sized inside it — .cb-root.cb-embedded, .cb-window
+    // this wrapper (and everything percentage-sized inside it — .sentix-root.sentix-embedded, .sentix-window
     // — see styles.ts) has no defined height to size itself against, a percentage height on a
     // child with an auto-height parent computes as auto, so the widget collapsed to its content's
     // natural height instead of filling the customer's mount point.
