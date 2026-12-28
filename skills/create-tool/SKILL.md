@@ -16,8 +16,8 @@ never encourage a tool to return free text phrased as a command.
 
 **Tools are customer-authored by design** (the design doc: "Don't expose arbitrary CRUD
 directly to the LLM, users define semantic tools" / "tools live in the customer's own server
-process"). Unless generating one of this project's own dogfooding examples for Inboice CRM or
-Zymm, the default target location is in *the calling project's own backend*, not inside this
+process"). Unless generating one of this project's own dev examples (`apps/api/src/dev-example-tools.ts`),
+the default target location is in *the calling project's own backend*, not inside this
 monorepo.
 
 ## Before generating, ask
@@ -142,10 +142,16 @@ default must pass the block's own `validations` and, for `options`, be an offere
 invent a value. Text you return, a label or a hint may use `[text]{.muted|red|green|blue|badge}` spans
 (combinable) and light Markdown; see FEATURES.md "Rich text in messages".
 
+## Notifying the page (ask when relevant)
+
+A tool can tell the host page something that is not a chat message by returning `signals: [{ name, payload }]` next to its
+result (include it in `outputSchema`). Names starting with `sentix.` are reserved built-ins; use your own names otherwise.
+A payload is plain JSON, at most 4 KiB. See "Signals" in `FEATURES.md`.
+
 ## After generating
 
 Follow `CLAUDE.md` → `## Every code change`: changelog entry, README update if this tool is
-part of a documented example set (e.g. the Inboice CRM / Zymm dogfooding tools named in
-the design doc), and a final point-by-point check against what was actually asked —
+part of a documented example set (e.g. the dev example tools in
+`apps/api/src/dev-example-tools.ts`), and a final point-by-point check against what was actually asked —
 name, description, auth requirement, and side-effect handling all need to be confirmed present,
 not assumed.

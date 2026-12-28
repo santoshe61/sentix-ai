@@ -7,7 +7,8 @@ import {
   type TextInputBlock,
 } from "@sentix-ai/protocol";
 import { toolError } from "../errors/chat-error.js";
-import { GRAPH_API_VERSION, WHATSAPP_WORDS } from "./whatsapp-reply.js";
+import type { WhatsAppWords } from "@sentix-ai/types";
+import { GRAPH_API_VERSION, WHATSAPP_WORDS, exitHint } from "./whatsapp-reply.js";
 
 /**
  * WhatsApp Flows: Meta's native in-app forms. This module turns a `form` block into a Flow, puts
@@ -46,7 +47,6 @@ const DROPDOWN_OPTIONS_MAX = 200;
 const RADIO_OPTIONS_MAX_SHOWN = 6;
 /** Longest title of the screen, and of the Submit button. */
 const SCREEN_TITLE_MAX = 30;
-const SUBMIT_LABEL = "Submit";
 
 /** One Flow JSON component. Kept loose on purpose: Meta owns this schema and it grows by version. */
 type FlowComponent = Record<string, unknown>;
@@ -82,7 +82,7 @@ function wholeNumber(value: number | string | undefined): number | undefined {
  * @param block - The form.
  * @returns The Flow JSON text and its entry screen, or why it cannot be built.
  */
-export function buildFlowJson(block: FormBlock): FlowBuild {
+export function buildFlowJson(block: FormBlock, words: WhatsAppWords = WHATSAPP_WORDS): FlowBuild {
   const fields = block.fields ?? [];
   if (fields.length === 0) return { ok: false, reason: "the form has no fields" };
 
@@ -97,7 +97,7 @@ export function buildFlowJson(block: FormBlock): FlowBuild {
   // is Meta's own syntax for "what the user entered in the input named x".
   const payload: Record<string, string> = {};
   for (const field of fields) payload[field.key] = "${form." + field.key + "}";
-  children.push({ type: "Footer", label: SUBMIT_LABEL, "on-click-action": { name: "complete", payload } });
+  children.push({ type: "Footer", label: clip(words.flowSubmit, SCREEN_TITLE_MAX), "on-click-action": { name: "complete", payload } });
 
   if (children.length > MAX_COMPONENTS) return { ok: false, reason: `${children.length} components do not fit one screen (the limit is ${MAX_COMPONENTS})` };
 
@@ -239,10 +239,10 @@ function optionsComponents(field: OptionsBlock & { key: string }): { components:
  * @param block - The form.
  * @returns The message body.
  */
-export function formFallbackText(block: FormBlock): string {
+export function formFallbackText(block: FormBlock, words: WhatsAppWords = WHATSAPP_WORDS): string {
   const questions = (block.fields ?? []).map((f) => `- ${f.label}`);
-  const exit = block.required === false ? `Optional: reply ${WHATSAPP_WORDS.skipWord} to skip, or ${WHATSAPP_WORDS.cancelWord} to stop.` : `Reply ${WHATSAPP_WORDS.cancelWord} to stop.`;
-  return [block.label, ...(block.hint ? [block.hint] : []), ...questions, "Please answer in one message.", exit].join("\n");
+  const exit = exitHint(block.required !== false, words);
+  return [block.label, ...(block.hint ? [block.hint] : []), ...questions, words.answerInOneMessage, exit].join("\n");
 }
 
 /** A short stable key for a Flow JSON text: the same form always maps to the same Flow, so the

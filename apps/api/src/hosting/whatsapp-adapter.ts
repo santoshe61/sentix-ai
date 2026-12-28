@@ -1,9 +1,9 @@
 import crypto from "node:crypto";
 import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
-import { isUiBlock, type ChatStreamMessage, type ChatTurnRequest, type FormBlock, type UiBlock } from "@sentix-ai/protocol";
-import type { AttachmentInput, Store, WhatsAppConfig } from "@sentix-ai/types";
+import { isLocaleTag, isUiBlock, type ChatStreamMessage, type ChatTurnRequest, type FormBlock, type MediaBlock, type UiBlock } from "@sentix-ai/protocol";
+import type { AttachmentInput, Store, WhatsAppConfig, WhatsAppWords } from "@sentix-ai/types";
 import { WhatsAppChannelAdapter, downloadWhatsAppMedia, extractInboundMessages, verifyWebhookSignature } from "../channel/whatsapp-channel.js";
-import { WHATSAPP_WORDS, interpretReply, isQuestion, type QuestionBlock } from "../channel/whatsapp-reply.js";
+import { interpretReply, isQuestion, resolveWhatsAppWords, type QuestionBlock } from "../channel/whatsapp-reply.js";
 import { FLOW_SCREEN_ID, buildFlowJson, flowHash, formFallbackText, publishFlow } from "../channel/whatsapp-flow.js";
 import { ServerEventBus } from "../server-event-bus.js";
 import { forgetQuestion } from "../turn/pending-question.js";
@@ -136,8 +136,8 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
    * @returns The Flow id and its entry screen.
    * @throws When the form cannot be a Flow, `businessAccountId` is not set, or Meta refuses.
    */
-  async function flowForForm(block: FormBlock): Promise<{ flowId: string; screen: string }> {
-    const built = buildFlowJson(block);
+  async function flowForForm(block: FormBlock, words: WhatsAppWords): Promise<{ flowId: string; screen: string }> {
+    const built = buildFlowJson(block, words);
     if (!built.ok) throw new Error(`The form cannot be shown as a WhatsApp Flow: ${built.reason}`);
     const businessAccountId = deps.whatsapp.businessAccountId;
     if (!businessAccountId) throw new Error("whatsapp.businessAccountId is not set, so the form cannot be published as a WhatsApp Flow");
@@ -276,6 +276,9 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
 
     const identity = (await deps.whatsapp.mapIdentity?.(message.from)) ?? { conversationId: message.from, token: message.from };
     const turnId = crypto.randomUUID();
+    // The sender's language and the channel's own words for it, resolved once per message.
+    const locale = await resolveLocaleSafely(message.from);
+    const words = await resolveWordsSafely({ locale, waPhoneNumber: message.from, conversationId: identity.conversationId, token: identity.token });
 
     // Read the message against the question we last asked this visitor (if any): a tap or a typed
     // reply to it is an answer, "skip"/"cancel" are ways out, and a file nobody asked for is
@@ -303,6 +306,7 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
         form: message.form,
       },
       pending,
+      words,
     );
 
     if (interpreted.kind === "refuse") {
@@ -320,7 +324,7 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
       // A guided conversation keeps its own place, so it is told to go to its menu; the LLM
       // server has nothing else to unwind and just acknowledges.
       if (deps.cancelText === undefined) {
-        await channel.sendPlainText(message.from, WHATSAPP_WORDS.cancelled);
+        await channel.sendPlainText(message.from, words.cancelled);
         return;
       }
     }
@@ -335,7 +339,7 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
     const typingRefresh = setTimeout(() => void channel.showTyping(message.waMessageId), TYPING_REFRESH_MS);
     typingRefresh.unref();
     try {
-      await runOneTurn(message, identity, turnId, reply, quotedText);
+      await runOneTurn(message, identity, turnId, reply, quotedText, locale, words);
     } finally {
       clearTimeout(typingRefresh);
     }
@@ -346,6 +350,53 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
    * produces in order. Split out of `processOneMessage` so the typing refresh timer can be cleared
    * in one `finally` however the turn ends.
    */
+  /**
+   * The sender's language from `WhatsAppConfig.resolveLocale`, if the host configured one. Never
+   * throws: a failing lookup or an invalid tag means "no locale" for this message, nothing more.
+   */
+  async function resolveLocaleSafely(waPhoneNumber: string): Promise<string | undefined> {
+    if (!deps.whatsapp.resolveLocale) return undefined;
+    try {
+      const locale = await deps.whatsapp.resolveLocale(waPhoneNumber);
+      return isLocaleTag(locale) ? locale : undefined;
+    } catch (caught) {
+      console.error("[chatbot] whatsapp.resolveLocale failed; the turn has no locale:", caught instanceof Error ? caught.message : caught);
+      return undefined;
+    }
+  }
+
+  /**
+   * The channel's own words for one inbound message: English, with whatever `WhatsAppConfig.words`
+   * returned laid over it. Never throws: a failing resolver or an unusable result means English
+   * for this message, logged once.
+   */
+  async function resolveWordsSafely(context: { locale?: string; waPhoneNumber: string; conversationId: string; token?: unknown }): Promise<WhatsAppWords> {
+    if (!deps.whatsapp.words) return resolveWhatsAppWords();
+    try {
+      return resolveWhatsAppWords(await deps.whatsapp.words(context));
+    } catch (caught) {
+      console.error("[chatbot] whatsapp.words failed; using the English words for this message:", caught instanceof Error ? caught.message : caught);
+      return resolveWhatsAppWords();
+    }
+  }
+
+  /**
+   * Gives the host's `WhatsAppConfig.renderMedia` hook the first chance to send a `media` block.
+   * Never throws: a hook that throws is logged and counts as "not handled", so the built-in
+   * delivery still runs and the visitor still gets the picture or the link.
+   *
+   * @returns `true` when the hook sent the block itself.
+   */
+  async function mediaSentByHost(block: MediaBlock, waPhoneNumber: string, conversationId: string): Promise<boolean> {
+    if (!deps.whatsapp.renderMedia) return false;
+    try {
+      return (await deps.whatsapp.renderMedia(block, { waPhoneNumber, conversationId })) === true;
+    } catch (caught) {
+      console.error("[chatbot] whatsapp.renderMedia failed; using the built-in delivery:", caught instanceof Error ? caught.message : caught);
+      return false;
+    }
+  }
+
   async function runOneTurn(
     message: import("../channel/whatsapp-channel.js").WhatsAppInboundMessage,
     identity: { conversationId: string; token?: unknown },
@@ -358,6 +409,8 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
       answer: boolean;
     },
     quotedText: string | undefined,
+    locale: string | undefined,
+    words: WhatsAppWords,
   ): Promise<void> {
     let attachment: import("@sentix-ai/protocol").AttachmentMetadata | undefined;
     const attachmentFiles = new Map<string, AttachmentInput>();
@@ -372,6 +425,7 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
       message,
       conversationId: identity.conversationId,
       token: identity.token,
+      locale,
       turnId,
       attachment,
       reply,
@@ -387,9 +441,11 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
       outbox = outbox.then(async () => {
         try {
           if (streamMessage.event.type === "ui" && streamMessage.event.block.kind === "form") {
-            await sendForm(streamMessage.event.block as FormBlock, message.from, request);
+            await sendForm(streamMessage.event.block as FormBlock, message.from, request, words);
+          } else if (streamMessage.event.type === "ui" && streamMessage.event.block.kind === "media" && (await mediaSentByHost(streamMessage.event.block as MediaBlock, message.from, identity.conversationId))) {
+            // The host's own `renderMedia` hook sent it; nothing more to do.
           } else {
-            await channel.send(streamMessage, message.from);
+            await channel.send(streamMessage, message.from, words);
           }
           // A question we just sent is what the visitor's next message answers.
           const event = streamMessage.event;
@@ -424,14 +480,14 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
    * @param to - The visitor's phone number.
    * @param request - The turn the form belongs to, for the audit record.
    */
-  async function sendForm(block: FormBlock, to: string, request: ChatTurnRequest): Promise<void> {
+  async function sendForm(block: FormBlock, to: string, request: ChatTurnRequest, words: WhatsAppWords): Promise<void> {
     if (block.flowId !== undefined) {
-      await channel.sendFlow(to, { flowId: block.flowId, label: block.label, cta: block.cta });
+      await channel.sendFlow(to, { flowId: block.flowId, label: block.label, cta: block.cta }, words);
       return;
     }
     try {
-      const { flowId, screen } = await flowForForm(block);
-      await channel.sendFlow(to, { flowId, label: block.label, cta: block.cta, screen });
+      const { flowId, screen } = await flowForForm(block, words);
+      await channel.sendFlow(to, { flowId, label: block.label, cta: block.cta, screen }, words);
     } catch (caught) {
       deps.events.emit("audit", {
         conversationId: request.conversationId,
@@ -440,7 +496,7 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
         decision: "denied",
         detail: `A form was sent as plain text instead of a WhatsApp Flow: ${caught instanceof Error ? caught.message : String(caught)}`,
       });
-      await channel.sendPlainText(to, formFallbackText(block));
+      await channel.sendPlainText(to, formFallbackText(block, words));
     }
   }
 }

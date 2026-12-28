@@ -11,6 +11,7 @@ import {
   type TextInputBlock,
   type UiBlock,
 } from "@sentix-ai/protocol";
+import type { WhatsAppWords } from "@sentix-ai/types";
 
 /**
  * Pure helpers that decide how a question is SHOWN on WhatsApp and how a reply to it is READ.
@@ -20,15 +21,16 @@ import {
  * no I/O (the handler remembers the last question per conversation), so every rule here is
  * testable on its own.
  *
- * The words below are fixed English. Guided-mode strings are translatable through
- * `GuidedServerConfig.strings`, but WhatsApp wording is deliberately not another config surface.
+ * The words these helpers write are English by default (`WHATSAPP_WORDS`). Every function that
+ * writes one takes an optional `words` table, so a host can translate them per message through
+ * `WhatsAppConfig.words`; with no table the output is exactly the English text below.
  */
 
 /** The Graph API version every Meta call (messages, media, Flows) is made against. */
 export const GRAPH_API_VERSION = "v20.0";
 
-/** The fixed words WhatsApp messages use. Exported so tests and docs quote the real text. */
-export const WHATSAPP_WORDS = {
+/** The English words WhatsApp messages use. Exported so tests and docs quote the real text. */
+export const WHATSAPP_WORDS: WhatsAppWords = {
   skipWord: "skip",
   acceptWord: "ok",
   cancelWord: "cancel",
@@ -37,7 +39,68 @@ export const WHATSAPP_WORDS = {
   noStickers: "I can't use stickers. Please send a photo or a document instead.",
   listButton: "Choose",
   linkFallbackJoin: ": ",
-} as const;
+  replyWithNumber: "Reply with a number.",
+  replyWithNumbers: "Reply with the numbers, for example 1, 3.",
+  orReplySkip: (skip) => ` Or reply ${skip}.`,
+  suggested: (shown, accept) => `Suggested: ${shown}. Reply ${accept} to use it.`,
+  sendFile: (what) => `Send ${what}`,
+  upToMB: (mb) => `up to ${mb} MB`,
+  onePerMessage: "one file per message",
+  fileTypeRefused: (what) => `That file type isn't accepted. Please send ${what}.`,
+  exitRequired: (cancel) => `Reply ${cancel} to stop.`,
+  exitOptional: (skip, cancel) => `Optional: reply ${skip} to skip, or ${cancel} to stop.`,
+  inputKind: { email: "an email address", tel: "a phone number", number: "a number", url: "a web address", date: "a date" },
+  pleaseSend: (kind, range) => `Please send ${kind}${range}.`,
+  lengthOrValue: (range) => `Length or value: ${range}.`,
+  atLeast: (n) => `at least ${n}`,
+  atMost: (n) => `at most ${n}`,
+  flowButton: "Fill in the form",
+  flowSubmit: "Submit",
+  answerInOneMessage: "Please answer in one message.",
+};
+
+/**
+ * Lays a host's word overrides over the English defaults. A key only replaces its default when it
+ * has the same kind of value (a non-empty string for text, a function for a phrase with arguments,
+ * the right object for `inputKind`); anything else is ignored, so a bad value can never make the
+ * channel send a blank or broken message.
+ *
+ * @param overrides What `WhatsAppConfig.words` returned (may be `undefined`).
+ * @returns A complete word table (a new object; the defaults are never modified).
+ */
+export function resolveWhatsAppWords(overrides?: Partial<WhatsAppWords> | null): WhatsAppWords {
+  const words: WhatsAppWords = { ...WHATSAPP_WORDS, inputKind: { ...WHATSAPP_WORDS.inputKind } };
+  if (typeof overrides !== "object" || overrides === null) return words;
+  const target = words as unknown as Record<string, unknown>;
+  const defaults = WHATSAPP_WORDS as unknown as Record<string, unknown>;
+  for (const key of Object.keys(defaults)) {
+    const value = (overrides as Record<string, unknown>)[key];
+    const base = defaults[key];
+    if (typeof base === "string" && typeof value === "string" && value !== "") target[key] = value;
+    else if (typeof base === "function" && typeof value === "function") target[key] = value;
+  }
+  const kinds = (overrides as { inputKind?: Record<string, unknown> }).inputKind;
+  if (typeof kinds === "object" && kinds !== null) {
+    for (const key of Object.keys(WHATSAPP_WORDS.inputKind) as Array<keyof WhatsAppWords["inputKind"]>) {
+      const value = kinds[key];
+      if (typeof value === "string" && value !== "") words.inputKind[key] = value;
+    }
+  }
+  if (typeof overrides.describeAccept === "function") words.describeAccept = overrides.describeAccept;
+  return words;
+}
+
+/**
+ * The words a visitor may type, as a comparable set: the translated word and the English default
+ * (so a user who types English is never trapped), each lower-cased and Unicode-normalised.
+ *
+ * @param translated The word from the active table.
+ * @param english The English default.
+ * @returns The accepted spellings.
+ */
+function replyWordSet(translated: string, english: string): Set<string> {
+  return new Set([translated, english].map((word) => word.trim().toLowerCase().normalize("NFC")));
+}
 
 /** Most characters Meta accepts in the title of a reply button. */
 export const BUTTON_TITLE_MAX = 20;
@@ -96,11 +159,11 @@ export function withHint(label: string, hint?: string): string {
  * @param block - The options question.
  * @returns The message body.
  */
-export function numberedOptionsText(block: OptionsBlock): string {
+export function numberedOptionsText(block: OptionsBlock, words: WhatsAppWords = WHATSAPP_WORDS): string {
   const lines = block.options.map((option, index) => `${index + 1}. ${option.label}${option.description ? ` (${option.description})` : ""}`);
-  const howTo = block.multiple ? "Reply with the numbers, for example 1, 3." : "Reply with a number.";
-  const optional = block.required === false ? ` Or reply ${WHATSAPP_WORDS.skipWord}.` : "";
-  const prefilled = defaultNote(block);
+  const howTo = block.multiple ? words.replyWithNumbers : words.replyWithNumber;
+  const optional = block.required === false ? words.orReplySkip(words.skipWord) : "";
+  const prefilled = defaultNote(block, words);
   return `${withHint(block.label, block.hint)}\n${lines.join("\n")}\n${howTo}${prefilled ? ` ${prefilled}` : ""}${optional}`;
 }
 
@@ -111,13 +174,13 @@ export function numberedOptionsText(block: OptionsBlock): string {
  * @param block - The question.
  * @returns The message body.
  */
-export function textInputText(block: TextInputBlock): string {
+export function textInputText(block: TextInputBlock, words: WhatsAppWords = WHATSAPP_WORDS): string {
   const parts: string[] = [withHint(block.label, block.hint)];
-  const format = describeTextFormat(block);
+  const format = describeTextFormat(block, words);
   if (format) parts.push(format);
-  const prefilled = defaultNote(block);
+  const prefilled = defaultNote(block, words);
   if (prefilled) parts.push(prefilled);
-  parts.push(exitHint(block.required !== false));
+  parts.push(exitHint(block.required !== false, words));
   return parts.join("\n");
 }
 
@@ -129,7 +192,7 @@ export function textInputText(block: TextInputBlock): string {
  * @param block - A `text_input` or `options` question.
  * @returns For example `Suggested: 560001. Reply ok to use it.`
  */
-export function defaultNote(block: TextInputBlock | OptionsBlock): string | undefined {
+export function defaultNote(block: TextInputBlock | OptionsBlock, words: WhatsAppWords = WHATSAPP_WORDS): string | undefined {
   const value = block.defaultValue;
   if (value === undefined || value === "") return undefined;
   // A choice is shown by its labels, not by the values the server uses.
@@ -137,7 +200,7 @@ export function defaultNote(block: TextInputBlock | OptionsBlock): string | unde
     block.kind === "text_input"
       ? String(value)
       : [value].flat().map((v) => block.options.find((o) => o.value === v)?.label ?? v).join(", ");
-  return shown === "" ? undefined : `Suggested: ${shown}. Reply ${WHATSAPP_WORDS.acceptWord} to use it.`;
+  return shown === "" ? undefined : words.suggested(shown, words.acceptWord);
 }
 
 /**
@@ -147,14 +210,14 @@ export function defaultNote(block: TextInputBlock | OptionsBlock): string | unde
  * @param block - The question.
  * @returns The message body.
  */
-export function attachmentRequestText(block: AttachmentRequestBlock): string {
+export function attachmentRequestText(block: AttachmentRequestBlock, words: WhatsAppWords = WHATSAPP_WORDS): string {
   const parts: string[] = [withHint(block.label, block.hint)];
-  const limits: string[] = [`Send ${describeAccept(block.accept)}`];
+  const limits: string[] = [words.sendFile((words.describeAccept ?? describeAccept)(block.accept))];
   const maxSizeMB = block.validations?.maxSizeMB;
-  if (maxSizeMB !== undefined) limits.push(`up to ${maxSizeMB} MB`);
-  if (block.multiple) limits.push("one file per message");
+  if (maxSizeMB !== undefined) limits.push(words.upToMB(maxSizeMB));
+  if (block.multiple) limits.push(words.onePerMessage);
   parts.push(`${limits.join(", ")}.`);
-  parts.push(exitHint(block.required !== false));
+  parts.push(exitHint(block.required !== false, words));
   return parts.join("\n");
 }
 
@@ -166,31 +229,29 @@ export function attachmentRequestText(block: AttachmentRequestBlock): string {
  * @param block - The question.
  * @returns The message body.
  */
-export function locationRequestText(block: LocationRequestBlock): string {
-  return `${withHint(block.label, block.hint)}\n${exitHint(block.required !== false)}`;
+export function locationRequestText(block: LocationRequestBlock, words: WhatsAppWords = WHATSAPP_WORDS): string {
+  return `${withHint(block.label, block.hint)}\n${exitHint(block.required !== false, words)}`;
 }
 
 /** "Reply cancel to stop." or "Optional: reply skip to skip, or cancel to stop." */
-function exitHint(required: boolean): string {
-  return required
-    ? `Reply ${WHATSAPP_WORDS.cancelWord} to stop.`
-    : `Optional: reply ${WHATSAPP_WORDS.skipWord} to skip, or ${WHATSAPP_WORDS.cancelWord} to stop.`;
+export function exitHint(required: boolean, words: WhatsAppWords = WHATSAPP_WORDS): string {
+  return required ? words.exitRequired(words.cancelWord) : words.exitOptional(words.skipWord, words.cancelWord);
 }
 
 /** The expected format of a text answer in a few plain words, or `""` when nothing is special. */
-function describeTextFormat(block: TextInputBlock): string {
+function describeTextFormat(block: TextInputBlock, words: WhatsAppWords): string {
   const v = block.validations;
   const bits: string[] = [];
-  if (block.inputType === "email") bits.push("an email address");
-  else if (block.inputType === "tel") bits.push("a phone number");
-  else if (block.inputType === "number") bits.push("a number");
-  else if (block.inputType === "url") bits.push("a web address");
-  else if (block.inputType === "date") bits.push("a date");
+  if (block.inputType === "email") bits.push(words.inputKind.email);
+  else if (block.inputType === "tel") bits.push(words.inputKind.tel);
+  else if (block.inputType === "number") bits.push(words.inputKind.number);
+  else if (block.inputType === "url") bits.push(words.inputKind.url);
+  else if (block.inputType === "date") bits.push(words.inputKind.date);
   const range: string[] = [];
-  if (v?.min !== undefined) range.push(`at least ${v.min}`);
-  if (v?.max !== undefined) range.push(`at most ${v.max}`);
+  if (v?.min !== undefined) range.push(words.atLeast(v.min));
+  if (v?.max !== undefined) range.push(words.atMost(v.max));
   const rangeText = range.length > 0 ? ` (${range.join(", ")})` : "";
-  return bits.length > 0 ? `Please send ${bits[0]}${rangeText}.` : range.length > 0 ? `Length or value: ${range.join(", ")}.` : "";
+  return bits.length > 0 ? words.pleaseSend(bits[0], rangeText) : range.length > 0 ? words.lengthOrValue(range.join(", ")) : "";
 }
 
 /** The block kinds that ask the visitor for something (the same set the server remembers). */
@@ -266,9 +327,13 @@ export interface ReplyInput {
  * @param pending - The question we last sent, if still waiting.
  * @returns How to treat the message.
  */
-export function interpretReply(input: ReplyInput, pending: QuestionBlock | undefined): InterpretedReply {
+export function interpretReply(input: ReplyInput, pending: QuestionBlock | undefined, words: WhatsAppWords = WHATSAPP_WORDS): InterpretedReply {
   const text = input.text?.trim() ?? "";
-  const word = text.toLowerCase();
+  const word = text.toLowerCase().normalize("NFC");
+  // The translated word AND the English default both count, so typing English always works.
+  const cancelWords = replyWordSet(words.cancelWord, WHATSAPP_WORDS.cancelWord);
+  const skipWords = replyWordSet(words.skipWord, WHATSAPP_WORDS.skipWord);
+  const acceptWords = replyWordSet(words.acceptWord, WHATSAPP_WORDS.acceptWord);
 
   // A shared place is never text and never a file. It answers a waiting location request; sent
   // with nothing asked (or while another kind of question waits) it is an ordinary message that
@@ -285,10 +350,10 @@ export function interpretReply(input: ReplyInput, pending: QuestionBlock | undef
   }
 
   if (input.media) {
-    if (input.media.type === "sticker") return { kind: "refuse", message: WHATSAPP_WORDS.noStickers };
-    if (pending?.kind !== "attachment_request") return { kind: "refuse", message: WHATSAPP_WORDS.noFilesNow };
+    if (input.media.type === "sticker") return { kind: "refuse", message: words.noStickers };
+    if (pending?.kind !== "attachment_request") return { kind: "refuse", message: words.noFilesNow };
     if (!mimeMatchesAccept(pending.accept, input.media.mimeType)) {
-      return { kind: "refuse", message: `That file type isn't accepted. Please send ${describeAccept(pending.accept)}.` };
+      return { kind: "refuse", message: words.fileTypeRefused((words.describeAccept ?? describeAccept)(pending.accept)) };
     }
     return { kind: "turn", content: text, answer: true };
   }
@@ -301,11 +366,11 @@ export function interpretReply(input: ReplyInput, pending: QuestionBlock | undef
 
   if (pending === undefined) return { kind: "turn", content: text, answer: false };
 
-  if (word === WHATSAPP_WORDS.cancelWord) return { kind: "cancel" };
-  if (word === WHATSAPP_WORDS.skipWord && pending.required === false) return { kind: "turn", content: "", answer: true };
+  if (cancelWords.has(word)) return { kind: "cancel" };
+  if (skipWords.has(word) && pending.required === false) return { kind: "turn", content: "", answer: true };
 
   // `ok` takes the suggested answer of a question that has one. Anything else typed is the answer.
-  if (word === WHATSAPP_WORDS.acceptWord) {
+  if (acceptWords.has(word)) {
     if (pending.kind === "text_input" && pending.defaultValue !== undefined && pending.defaultValue !== "") {
       return { kind: "turn", content: String(pending.defaultValue), answer: true };
     }

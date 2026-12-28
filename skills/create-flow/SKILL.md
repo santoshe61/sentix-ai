@@ -104,6 +104,22 @@ Finish by generating a test next to the flow, modelled on `apps/api/src/dev-guid
 `validateFlow(flow)` passes, and each branch is walked through `GuidedEngine` (or `createGuidedServer`
 over HTTP, as `guided-server.test.ts` does) with one assertion per branch.
 
+## Pictures and video (ask when relevant)
+
+Ask whether a node should show pictures or a video. Add `media: [{ type: "image" | "video", url, caption?, poster?, fallback? }]` to the
+`message` node (or `media` in an action's result): `https` addresses only, at most 10 per node, a caption on each picture, a
+`fallback` text on anything important. See `guides/images-and-video.md`.
+
+## Language and notifications (ask when relevant)
+
+- **Several languages?** Ask which. Then make every user-visible string a function of `ctx` (`Localizable`: `text`,
+  `hint`, `prompt`, `skip.label`, `authRequired.text` / `linkLabel`, option labels), keep option `value`s
+  language-independent, add `phrases` in each script, and pass `strings` as a function. See
+  `guides/localising-a-guided-flow.md`.
+- **Does the page need to know something** (language changed, user signed out)? Return
+  `signals: [{ name, payload }]` from the action; built-in `sentix.*` names are applied by the widget only when the
+  host lists them in `features.signals.builtIn`.
+
 ## After generating
 
 Follow `CLAUDE.md` → `## Every code change`: changelog entry, README update if this flow is part of

@@ -42,3 +42,31 @@ test("greetings: anything with real content is not a greeting", () => {
 test("greetings: a long text is never a greeting", () => {
   assert.equal(detectGreeting("hi hi hi hi hi hi hi"), null);
 });
+
+test("greetings: built-in native-script greetings", () => {
+  assert.equal(detectGreeting("नमस्ते"), "नमस्ते");
+  assert.equal(detectGreeting("नमस्कार जी!"), "नमस्ते");
+  assert.equal(detectGreeting("सत श्री अकाल"), "सत श्री अकाल");
+  assert.equal(detectGreeting("ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ"), "ਸਤ ਸ੍ਰੀ ਅਕਾਲ");
+  assert.equal(detectGreeting("ਸਤ ਸ੍ਰੀ ਅਕਾਲ"), "ਸਤ ਸ੍ਰੀ ਅਕਾਲ");
+  assert.equal(detectGreeting("السلام عليكم"), "السلام عليكم");
+});
+
+test("greetings: a native greeting with real content is not a greeting", () => {
+  assert.equal(detectGreeting("नमस्ते मेरा चालान दिखाओ"), null);
+});
+
+test("greetings: extra rules are consulted first and can describe several words", () => {
+  const extra = [{ pattern: /^bonjour( tout le monde)?$/, canonical: "Bonjour" }];
+  assert.equal(detectGreeting("Bonjour !", extra), "Bonjour");
+  assert.equal(detectGreeting("bonjour tout le monde", extra), "Bonjour");
+  assert.equal(detectGreeting("bonjour", []), null);
+  // A server rule wins over a built-in one.
+  assert.equal(detectGreeting("namaste", [{ pattern: /^namaste$/, canonical: "Namaste ji" }]), "Namaste ji");
+});
+
+test("greetings: a rule with the g or y flag is skipped rather than made stateful", () => {
+  const rules = [{ pattern: /^ciao$/g, canonical: "Ciao" }, { pattern: /^hola$/y, canonical: "Hola" }];
+  assert.equal(detectGreeting("ciao", rules), null);
+  assert.equal(detectGreeting("hola", rules), null);
+});

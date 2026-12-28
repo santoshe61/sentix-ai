@@ -1,4 +1,4 @@
-import { isUiBlock } from "@sentix-ai/protocol";
+import { MAX_MEDIA_PER_RESULT, isUiBlock } from "@sentix-ai/protocol";
 import type { GuidedFlow, GuidedOption, MultiOption } from "@sentix-ai/types";
 
 /**
@@ -90,6 +90,16 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
         if (node.searchable !== undefined && node.display !== "select") {
           problems.push(`Node "${id}": searchable only applies with display "select".`);
         }
+        // Media declared as a plain array is checked now; a function is checked when it runs (a bad
+        // block is then replaced by its fallback text at render time).
+        if (Array.isArray(node.media)) {
+          if (node.media.length > MAX_MEDIA_PER_RESULT) problems.push(`Node "${id}": at most ${MAX_MEDIA_PER_RESULT} media blocks per node.`);
+          node.media.forEach((block, index) => {
+            if (!isUiBlock({ ...block, kind: "media" })) problems.push(`Node "${id}": media[${index}] needs type "image" or "video" and an https url without credentials (captions up to 300 characters).`);
+          });
+        } else if (node.media !== undefined && typeof node.media !== "function") {
+          problems.push(`Node "${id}": media must be an array of media blocks or a function returning one.`);
+        }
         // `multiple` makes the node one answer to the whole card: it saves the picked values and
         // continues at its own `next`, so its options carry no destination.
         const multiple = node.multiple === true;
@@ -117,12 +127,14 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
         checkNext(id, "next", node.next);
         // `input` is a `text_input` block: the protocol's guard checks `required`, `defaultValue`
         // and `validations`, and refuses the old flat `min`/`max`/`pattern` keys.
-        checkBlock(id, "input", { ...node.input, kind: "text_input", label: node.input?.label ?? id }, problems);
+        // A function form cannot be checked at boot (it runs per turn); only a static one is.
+        if (typeof node.input !== "function") checkBlock(id, "input", { ...node.input, kind: "text_input", label: node.input?.label ?? id }, problems);
         break;
       case "attach":
         if (!declaresTargets) hasDynamicEdges = true; // onFiles may return ActionResult.next
         if (node.skip) checkNext(id, "skip.next", node.skip.next);
-        checkBlock(id, "file request", { kind: "attachment_request", label: node.prompt, accept: node.accept, multiple: node.multiple, required: node.required, validations: node.validations, hint: node.hint }, problems);
+        // Text that is a function runs per turn, so only a string is checked here.
+        checkBlock(id, "file request", { kind: "attachment_request", label: typeof node.prompt === "string" ? node.prompt : id, accept: node.accept, multiple: node.multiple, required: node.required, validations: node.validations, hint: typeof node.hint === "string" ? node.hint : undefined }, problems);
         for (const legacy of ["maxFiles", "maxSizeMB"]) {
           if ((node as unknown as Record<string, unknown>)[legacy] !== undefined) {
             problems.push(`Node "${id}": "${legacy}" was removed, use validations.${legacy === "maxFiles" ? "max" : "maxSizeMB"}.`);
@@ -133,7 +145,7 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
         if (!node.save) problems.push(`Node "${id}": a locate node needs a non-empty "save" key.`);
         checkNext(id, "next", node.next);
         // The block it shows is a `location_request`: the protocol's guard checks `required`.
-        checkBlock(id, "location request", { kind: "location_request", label: typeof node.prompt === "string" ? node.prompt : id, required: node.required, hint: node.hint }, problems);
+        checkBlock(id, "location request", { kind: "location_request", label: typeof node.prompt === "string" ? node.prompt : id, required: node.required, hint: typeof node.hint === "string" ? node.hint : undefined }, problems);
         break;
       case "action":
         if (!declaresTargets) hasDynamicEdges = true; // run may return ActionResult.next / options
@@ -165,7 +177,8 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
     }
     // The login link goes through the same guard as every other block, so an unsafe or empty URL
     // is caught here instead of being refused (and dropped) at runtime.
-    const link = { kind: "link_button", label: auth.linkLabel, url: auth.linkUrl };
+    // A `linkLabel` function runs per turn, so a placeholder stands in for it here; the URL is always checked.
+    const link = { kind: "link_button", label: typeof auth.linkLabel === "string" ? auth.linkLabel : "login", url: auth.linkUrl };
     if (!isUiBlock(link)) {
       problems.push(`flow.authRequired needs a non-empty text label (linkLabel) and url (linkUrl).`);
     }

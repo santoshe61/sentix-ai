@@ -4,6 +4,7 @@ import { normalizeRichText, type ChatEvent } from "@sentix-ai/protocol";
 import type { ExecutionGateway, GatewayContext, ToolDefinition, TokenUsage } from "@sentix-ai/types";
 import { toChatError } from "../errors/chat-error.js";
 import { normalizeUsage } from "./usage.js";
+import { toSignalEvents } from "../signals.js";
 
 export interface TurnContext<TAuthUser> {
   conversationId: string;
@@ -150,6 +151,13 @@ export async function runTurn<TAuthUser>(params: RunTurnParams<TAuthUser>): Prom
           await params.emit({ type: "tool_result", toolCallId, output });
           if (uiBlock) {
             await params.emit({ type: "ui", block: uiBlock });
+          }
+          // Notifications for the host page, from the tool's own structured output only (never the
+          // model's text), same trust rule as the `ui` block above. Invalid entries are dropped.
+          if (typeof output === "object" && output !== null && "signals" in output) {
+            for (const signal of toSignalEvents((output as { signals?: unknown }).signals, `tool "${toolDef.name}"`)) {
+              await params.emit(signal);
+            }
           }
           params.onToolCall?.({ toolCallId, name: toolDef.name, durationMs: Date.now() - startedAt });
           return output;

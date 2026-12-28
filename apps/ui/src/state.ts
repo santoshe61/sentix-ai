@@ -39,7 +39,7 @@ export interface WidgetState {
   agentIdentity: { name: string; avatar?: string; type: "bot" | "human" };
   agentState?: { label: string; icon?: string };
   /** Client-side claim only — reflects `setAuth(token)` having been called with a non-null
-   *  value, not a server-verified fact. See `AuthenticationEvent`'s doc comment. */
+   *  value, not a server-verified fact. See `SignalEvent`'s doc comment (built-in `sentix.auth`). */
   isAuth: boolean;
   conversationId: string;
   /** The turn currently awaiting a response, or `null` between turns. */

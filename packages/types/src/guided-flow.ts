@@ -1,4 +1,4 @@
-import type { AttachmentAccept, AttachmentRequestBlock, ImageCombineOptions, LocationRequestBlock, OptionsBlock, TextInputBlock } from "@sentix-ai/protocol";
+import type { AttachmentAccept, AttachmentRequestBlock, ImageCombineOptions, LocationRequestBlock, MediaBlock, OptionsBlock, TextInputBlock } from "@sentix-ai/protocol";
 
 /**
  * The flow definition a consumer writes for guided mode: a fixed tree (or graph) of nodes the
@@ -68,6 +68,12 @@ export interface GuidedFile {
   data: Uint8Array;
 }
 
+/**
+ * One picture or video of a guided flow: a `MediaBlock` without its `kind` (the engine adds it),
+ * for example `{ type: "image", url: "https://example.com/a.jpg", caption: "Front view" }`.
+ */
+export type GuidedMedia = Omit<MediaBlock, "kind">;
+
 /** What an action or file handler returns. Every part is optional. */
 export interface ActionResult {
   /** Plain-text bubbles, shown in order. */
@@ -82,6 +88,16 @@ export interface ActionResult {
   link?: { label: string; url: string };
   /** Optional muted second line shown with the last of `messages` (same meaning as `TextEvent.hint`). */
   hint?: string;
+  /**
+   * Notifications for the host page, sent after the messages and before the options. A signal is
+   * not conversation content: it is never shown in the chat. `sentix.*` names are built-ins the
+   * widget can apply when the host opts in (for example `{ name: "sentix.locale", payload: { locale: "hi" } }`);
+   * any other name is delivered to the host's own listeners. A signal with a bad name or a payload that
+   * is not plain JSON within the size limits is dropped and logged, never thrown. See `SignalEvent`.
+   */
+  signals?: Array<{ name: string; payload?: unknown }>;
+  /** Pictures and videos shown after the messages (and the link), before the options. Same rules as `MessageNode.media`. */
+  media?: GuidedMedia[];
 }
 
 /**
@@ -99,12 +115,30 @@ export interface ActionResult {
  */
 type MessageNodeShape = Pick<OptionsBlock, "display" | "searchable" | "defaultValue" | "validations">;
 
+/**
+ * A piece of user-visible text a flow author writes. A plain string is the same for everyone; a
+ * function is called every time the text is shown, with the turn's context (`ctx.locale`,
+ * `ctx.authUser`, `ctx.fields`), so it can follow the user's language. It may be async. A function
+ * that throws, or returns something that is not a string, fails the turn like any other flow
+ * callback: the user gets the generic apology (`strings.actionFailed`) and their place is kept.
+ */
+export type Localizable<TAuthUser = unknown> = string | ((ctx: GuidedContext<TAuthUser>) => string | Promise<string>);
+
 /** The parts every `message` node has, whether it takes one choice or several. */
 interface MessageNodeBase<TAuthUser> extends GuidedNodeBase, MessageNodeShape {
   kind: "message";
-  text: string | ((ctx: GuidedContext<TAuthUser>) => string | Promise<string>);
+  text: Localizable<TAuthUser>;
   /** Optional muted second line shown with `text` (guidance, an example, a caveat). Plain text. */
-  hint?: string;
+  hint?: Localizable<TAuthUser>;
+  /**
+   * Pictures and videos shown after `text` and before the options, in order (one block per picture).
+   * A function is called every time the node is shown, so the media can depend on the turn (the
+   * user's product, their language). At most `MAX_MEDIA_PER_RESULT` are shown; a block that fails
+   * the `media` rules (an `https` URL, no credentials, limits on the texts) is not sent, and its
+   * `fallback` text (or its caption) is sent instead. Where a channel cannot show media the same
+   * `fallback` is used. See `MediaBlock`.
+   */
+  media?: GuidedMedia[] | ((ctx: GuidedContext<TAuthUser>) => GuidedMedia[] | Promise<GuidedMedia[]>);
 }
 
 /** Shows text and a list of choices; the user picks one and the flow continues at its `next`. */
@@ -132,17 +166,20 @@ export interface MultiMessageNode<TAuthUser = unknown> extends MessageNodeBase<T
 /** An option of a `multiple` message node: a normal option without its own destination. */
 export type MultiOption = Omit<GuidedOption, "next">;
 
+/** The `text_input` block an `ask` node shows, without its `kind` (and `label`, which defaults to the prompt). */
+export type AskInput = Omit<TextInputBlock, "kind" | "label"> & { label?: string };
+
 /** Asks one question; the validated answer is stored in `ctx.fields[save]`. */
 export interface AskNode<TAuthUser = unknown> extends GuidedNodeBase {
   kind: "ask";
-  prompt: string | ((ctx: GuidedContext<TAuthUser>) => string);
+  prompt: Localizable<TAuthUser>;
   /**
    * Input shape sent to the widget (`label` defaults to the prompt). It is the `text_input` block
    * itself, so `inputType`, `required`, `defaultValue` and `validations` mean exactly what they do
    * for an LLM tool's text input. The engine re-checks every answer against these rules (never
    * trusting the widget) before `validate` runs.
    */
-  input: Omit<TextInputBlock, "kind" | "label"> & { label?: string };
+  input: AskInput | ((ctx: GuidedContext<TAuthUser>) => AskInput | Promise<AskInput>);
   /** Key in `ctx.fields` the answer is saved under. */
   save: string;
   /** Extra check in your own code: return an error text to re-ask, or `null` to accept. Runs
@@ -155,14 +192,16 @@ export interface AskNode<TAuthUser = unknown> extends GuidedNodeBase {
  * Asks for files. `multiple`, `required` and `validations` (`min`/`max` file count, `maxSizeMB` per
  * file) are the `attachment_request` block's own fields, so they mean the same as in an LLM tool.
  */
-export interface AttachNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<AttachmentRequestBlock, "multiple" | "required" | "validations" | "hint"> {
+export interface AttachNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<AttachmentRequestBlock, "multiple" | "required" | "validations"> {
   kind: "attach";
-  prompt: string;
+  prompt: Localizable<TAuthUser>;
+  /** Optional muted second line shown with the prompt (same meaning as `AttachmentRequestBlock.hint`). */
+  hint?: Localizable<TAuthUser>;
   accept: AttachmentAccept;
   /** Ask the widget to merge the images into one file before upload. */
   combine?: ImageCombineOptions;
   /** Offers a skip choice that continues at `next` without files. */
-  skip?: { label: string; next: string };
+  skip?: { label: Localizable<TAuthUser>; next: string };
   onFiles: (ctx: GuidedContext<TAuthUser>, files: GuidedFile[]) => Promise<ActionResult>;
 }
 
@@ -177,9 +216,11 @@ export interface AttachNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<At
  * the user may skip, and nothing is saved. A visitor who cannot share a location (a desktop
  * browser that refuses it) needs that way out, or a separate `ask` node for an address.
  */
-export interface LocateNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<LocationRequestBlock, "required" | "hint"> {
+export interface LocateNode<TAuthUser = unknown> extends GuidedNodeBase, Pick<LocationRequestBlock, "required"> {
   kind: "locate";
-  prompt: string | ((ctx: GuidedContext<TAuthUser>) => string);
+  prompt: Localizable<TAuthUser>;
+  /** Optional muted second line shown with the prompt (same meaning as `LocationRequestBlock.hint`). */
+  hint?: Localizable<TAuthUser>;
   /** Key in `ctx.fields` the shared place is saved under. */
   save: string;
   next: string;
@@ -192,11 +233,11 @@ export interface ActionNode<TAuthUser = unknown> extends GuidedNodeBase {
 }
 
 /** Final step of a branch. */
-export interface EndNode extends GuidedNodeBase {
+export interface EndNode<TAuthUser = unknown> extends GuidedNodeBase {
   kind: "end";
-  text: string;
+  text: Localizable<TAuthUser>;
   /** Optional muted second line shown with `text`. Plain text. */
-  hint?: string;
+  hint?: Localizable<TAuthUser>;
   /** Optional node to offer next (usually the start node). */
   next?: string;
 }
@@ -213,7 +254,7 @@ export type GuidedNode<TAuthUser = unknown> =
   | AttachNode<TAuthUser>
   | LocateNode<TAuthUser>
   | ActionNode<TAuthUser>
-  | EndNode
+  | EndNode<TAuthUser>
   | HandoffNode;
 
 export interface GuidedFlow<TAuthUser = unknown> {
@@ -228,10 +269,10 @@ export interface GuidedFlow<TAuthUser = unknown> {
    * user is logged in).
    */
   authRequired?: {
-    /** Explanation shown above the login link. */
-    text: string;
-    /** Label of the login link button. */
-    linkLabel: string;
+    /** Explanation shown above the login link. A function can follow the turn's language (`ctx.authUser` is undefined here). */
+    text: Localizable<TAuthUser>;
+    /** Label of the login link button. A function can follow the turn's language. */
+    linkLabel: Localizable<TAuthUser>;
     /** `https:` URL or same-origin path of the login page. */
     linkUrl: string;
     /**

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { GUIDED_START_VALUE, type ChatEvent, type OptionsBlock } from "@sentix-ai/protocol";
-import type { GuidedFile, GuidedFlow, GuidedStepEventPayload, IntentMatcher, Store } from "@sentix-ai/types";
+import type { GreetingRule, GuidedStringsResolver, GuidedFile, GuidedFlow, GuidedStepEventPayload, IntentMatcher, Store } from "@sentix-ai/types";
 import { GUIDED_MENU_VALUE, GUIDED_SKIP_VALUE, GuidedEngine, deriveUserBindingKey, type GuidedTurnInput } from "./engine.js";
 import { createBuiltinMatcher } from "./matcher.js";
 import { resolveGuidedStrings } from "./strings.js";
@@ -126,7 +126,7 @@ interface Harness {
   turn: (input: Partial<GuidedTurnInput<TestUser>> & { text?: string }) => Promise<ChatEvent[]>;
 }
 
-function harness(options: { matchIntent?: IntentMatcher; flow?: GuidedFlow<TestUser> } = {}): Harness {
+function harness(options: { matchIntent?: IntentMatcher; flow?: GuidedFlow<TestUser>; greetings?: GreetingRule[]; stringsResolver?: GuidedStringsResolver<TestUser>; commands?: string[] } = {}): Harness {
   const probe: Probe = { reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [] };
   const store = new TestStore();
   const steps: GuidedStepEventPayload[] = [];
@@ -134,6 +134,9 @@ function harness(options: { matchIntent?: IntentMatcher; flow?: GuidedFlow<TestU
     flow: options.flow ?? makeFlow(probe),
     store,
     strings: resolveGuidedStrings(),
+    greetings: options.greetings,
+    stringsResolver: options.stringsResolver,
+    commands: options.commands,
     matchIntent: options.matchIntent ?? createBuiltinMatcher(),
     conversationTtlSeconds: 1800,
     onStep: (step) => steps.push(step),
@@ -277,6 +280,13 @@ test("greetings: a first-message greeting is answered in kind, then the welcome 
     assert.ok(optionsOf(events), "the menu follows");
     assert.equal(lastStep(h).nodeId, "start");
   }
+});
+
+test("greetings: a server-configured greeting and a built-in native one are answered in kind", async () => {
+  const configured = harness({ greetings: [{ pattern: /^bonjour$/, canonical: "Bonjour" }] });
+  assert.deepEqual(texts(await configured.turn({ text: "Bonjour!" })), ["Bonjour!", "How can I help?"]);
+  const native = harness();
+  assert.deepEqual(texts(await native.turn({ text: "नमस्ते" })), ["नमस्ते!", "How can I help?"]);
 });
 
 test("greetings: mid-conversation a greeting keeps the user's place and reshows their options", async () => {
@@ -1126,4 +1136,144 @@ test("rich text: unknown span classes are cleaned from every text a flow emits",
   assert.ok(text && text.type === "text");
   assert.equal(text.content, "Hi [there]{.red} and you");
   assert.equal(text.hint, "[psst]{.muted}");
+});
+
+/** A one-entry flow whose only action returns signals (one built-in, one bad name, one of the host's own). */
+const signalFlow: GuidedFlow<TestUser> = {
+  start: "start",
+  onUnmatched: "start",
+  nodes: {
+    start: { kind: "message", text: "Hi", options: [{ label: "Change language", value: "lang", next: "lang" }] },
+    lang: {
+      kind: "action",
+      run: async () => ({
+        messages: ["Language changed."],
+        signals: [{ name: "sentix.locale", payload: { locale: "hi" } }, { name: "bad name" }, { name: "app.note" }],
+      }),
+    },
+  },
+};
+
+test("signals: an action's signals are sent after its messages and before its options, invalid ones dropped", async () => {
+  const h = harness({ flow: signalFlow });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const original = console.warn;
+  const warnings: string[] = [];
+  console.warn = (...args: unknown[]) => void warnings.push(args.join(" "));
+  let events: ChatEvent[];
+  try {
+    events = await h.turn({ selectionValue: "lang" });
+  } finally {
+    console.warn = original;
+  }
+  const order = events.map((e) => (e.type === "ui" ? `ui:${e.block.kind}` : e.type));
+  assert.deepEqual(order, ["text", "signal", "signal", "ui:options", "done"]);
+  const signals = events.filter((e) => e.type === "signal");
+  assert.deepEqual(signals, [
+    { type: "signal", name: "sentix.locale", payload: { locale: "hi" } },
+    { type: "signal", name: "app.note" },
+  ]);
+  assert.equal(warnings.length, 1, "the bad signal is logged once");
+});
+
+test("signals: a result without signals sends none", async () => {
+  const h = harness();
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ selectionValue: "report" });
+  assert.ok(!events.some((e) => e.type === "signal"));
+});
+
+test("per-turn strings: the engine's own texts follow the resolver, turn by turn", async () => {
+  const seen: Array<{ locale?: string; user?: string; conversationId: string }> = [];
+  const h = harness({
+    stringsResolver: ({ locale, authUser, conversationId }) => {
+      seen.push({ locale, user: authUser?.id, conversationId });
+      return locale === "hi" ? { unmatched: "माफ़ कीजिए, समझ नहीं आया।", menuLabel: "मुख्य मेनू", optionsLabel: "कृपया चुनें:" } : {};
+    },
+  });
+  await h.turn({ selectionValue: GUIDED_START_VALUE, locale: "en" });
+  const english = await h.turn({ text: "zzzz qqqq", locale: "en" });
+  assert.match(texts(english)[0], /Sorry, I couldn't get that/);
+
+  const hindi = await h.turn({ text: "zzzz qqqq", locale: "hi", authUser: { id: "u9" } });
+  assert.equal(texts(hindi)[0], "माफ़ कीजिए, समझ नहीं आया।");
+  assert.equal(optionsOf(hindi)?.label, "कृपया चुनें:");
+  // The built-in "back to the menu" entry (offered after an end node) follows the language too.
+  const ended = await h.turn({ selectionValue: "billing", locale: "hi", authUser: { id: "u9" } });
+  assert.equal(optionsOf(ended)?.options.at(-1)?.label, "मुख्य मेनू");
+  assert.deepEqual(seen[2], { locale: "hi", user: "u9", conversationId: "c1" });
+});
+
+test("per-turn strings: a resolver result is merged over the defaults, empty or non-string values are ignored", async () => {
+  const h = harness({ stringsResolver: () => ({ unmatched: "", busy: 5 as unknown as string, menuLabel: "Home" }) });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const events = await h.turn({ text: "zzzz qqqq" });
+  assert.match(texts(events)[0], /Sorry, I couldn't get that/, "an empty override keeps the default");
+  const ended = await h.turn({ selectionValue: "billing" });
+  assert.equal(optionsOf(ended)?.options.at(-1)?.label, "Home");
+});
+
+test("per-turn strings: a resolver that throws never fails the turn, the defaults are used and the error is logged", async () => {
+  const h = harness({
+    stringsResolver: async () => {
+      throw new Error("lookup failed");
+    },
+  });
+  const original = console.error;
+  const logged: unknown[][] = [];
+  console.error = (...args: unknown[]) => void logged.push(args);
+  try {
+    await h.turn({ selectionValue: GUIDED_START_VALUE });
+    const events = await h.turn({ text: "zzzz qqqq" });
+    assert.match(texts(events)[0], /Sorry, I couldn't get that/);
+  } finally {
+    console.error = original;
+  }
+  assert.equal(logged.length, 2);
+});
+
+test("per-turn strings: the busy refusal uses the turn's own language", async () => {
+  const probe = { reportRuns: 0, boomRuns: 0, filesSeen: [], fieldsSeenByReport: [], gate: undefined as Promise<void> | undefined };
+  let release!: () => void;
+  probe.gate = new Promise<void>((resolve) => (release = resolve));
+  const flow = makeFlow(probe as Probe);
+  const h = harness({ flow, stringsResolver: ({ locale }) => (locale === "hi" ? { busy: "कृपया रुकिए।" } : {}) });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  const first = h.turn({ selectionValue: "report", authUser: { id: "u1" } });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const second = await h.turn({ text: "again", locale: "hi", authUser: { id: "u1" } });
+  const error = second.find((e) => e.type === "error");
+  assert.equal(error?.type === "error" ? error.error.message : "", "कृपया रुकिए।");
+  release();
+  await first;
+});
+
+test("commands: a server's own phrases (any language) go back to the start, the built-in ones still work", async () => {
+  const h = harness({ commands: ["मुख्य मेनू", "Menu Principal"] });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "account", authUser: { id: "u1" } });
+  const viaNative = await h.turn({ text: "मुख्य मेनू", authUser: { id: "u1" } });
+  assert.equal(lastStep(h).matchedBy, "command");
+  assert.equal(lastStep(h).nodeId, "start");
+  assert.deepEqual(texts(viaNative), ["How can I help?"]);
+
+  await h.turn({ selectionValue: "account", authUser: { id: "u1" } });
+  await h.turn({ text: "  menu   PRINCIPAL!! ", authUser: { id: "u1" } });
+  assert.equal(lastStep(h).matchedBy, "command", "compared after normalisation");
+
+  await h.turn({ selectionValue: "account", authUser: { id: "u1" } });
+  await h.turn({ text: "restart", authUser: { id: "u1" } });
+  assert.equal(lastStep(h).matchedBy, "command", "the English built-ins are kept");
+});
+
+test("commands: also a way out of a question, and an unknown phrase is not a command", async () => {
+  const h = harness({ commands: ["मुख्य मेनू"] });
+  await h.turn({ selectionValue: GUIDED_START_VALUE });
+  await h.turn({ selectionValue: "name" });
+  await h.turn({ text: "मुख्य मेनू" });
+  assert.equal(lastStep(h).matchedBy, "command");
+  assert.equal(lastStep(h).nodeId, "start");
+  await h.turn({ selectionValue: "name" });
+  await h.turn({ text: "Asha" });
+  assert.notEqual(lastStep(h).matchedBy, "command", "an ordinary answer is still an answer");
 });

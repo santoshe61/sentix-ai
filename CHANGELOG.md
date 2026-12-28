@@ -135,7 +135,7 @@ address and permission-denied states of the location card.
 
 ### Docs and release
 
-- README, FEATURES and the Inboice guide name `chatbot.min.js`; README documents the new install
+- README, FEATURES and the integration guide name `chatbot.min.js`; README documents the new install
   command, the WhatsApp taps and the opening behaviour.
 - Tests added: widget opening (fake `document`, no DOM library), WhatsApp parsing and `ingest`,
   `ui-history`, two pipeline tests and a widget round trip, and later the input, WhatsApp, location and form

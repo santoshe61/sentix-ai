@@ -166,6 +166,142 @@ describe("createWhatsAppHandler — POST events", () => {
     assert.deepEqual(seen[0].token, { userId: "155" });
   });
 
+  describe("resolveLocale", () => {
+    /** Runs one inbound message through a handler built with `whatsapp` and returns the turn request. */
+    async function requestFor(whatsapp: WhatsAppConfig): Promise<ChatTurnRequest> {
+      const seen: ChatTurnRequest[] = [];
+      const handler = createWhatsAppHandler({
+        whatsapp, store: new MemoryStore(), events: new ServerEventBus(),
+        runTurn: async (request) => { seen.push(request); },
+      });
+      const { raw, signature } = signedBody(textMessagePayload("w-" + Math.random(), "155", "hi"));
+      const req = fakeReq("POST", WHATSAPP_WEBHOOK_PATH, { "x-hub-signature-256": signature });
+      handler(req, fakeRes());
+      req.emitBody(raw);
+      await flush();
+      return seen[0];
+    }
+
+    it("passes the resolved language to the turn, looked up by the sender's number", async () => {
+      const looked: string[] = [];
+      const request = await requestFor({ ...CONFIG, resolveLocale: async (phone) => { looked.push(phone); return "hi-IN"; } });
+      assert.equal(request.locale, "hi-IN");
+      assert.deepEqual(looked, ["155"]);
+    });
+
+    it("sends no locale when none is configured, or the resolver has nothing", async () => {
+      assert.equal((await requestFor(CONFIG)).locale, undefined);
+      assert.equal((await requestFor({ ...CONFIG, resolveLocale: () => undefined })).locale, undefined);
+    });
+
+    it("ignores an invalid tag and never fails the message when the resolver throws or rejects", async () => {
+      assert.equal((await requestFor({ ...CONFIG, resolveLocale: () => "<script>" })).locale, undefined);
+      const original = console.error;
+      console.error = () => {};
+      try {
+        assert.equal((await requestFor({ ...CONFIG, resolveLocale: () => { throw new Error("db down"); } })).locale, undefined);
+        const rejected = await requestFor({ ...CONFIG, resolveLocale: () => Promise.reject(new Error("db down")) });
+        assert.equal(rejected.message.content, "hi", "the message is still processed");
+        assert.equal(rejected.locale, undefined);
+      } finally {
+        console.error = original;
+      }
+    });
+  });
+
+  describe("words", () => {
+    it("is called once per message with the language, the sender, the conversation and the token", async () => {
+      const contexts: unknown[] = [];
+      const seen: ChatTurnRequest[] = [];
+      const whatsapp: WhatsAppConfig = {
+        ...CONFIG,
+        resolveLocale: () => "hi",
+        mapIdentity: (phone) => ({ conversationId: "conv-" + phone, token: "tok" }),
+        words: (context) => { contexts.push(context); return { cancelled: "रद्द कर दिया।" }; },
+      };
+      const handler = createWhatsAppHandler({
+        whatsapp, store: new MemoryStore(), events: new ServerEventBus(),
+        runTurn: async (request) => { seen.push(request); },
+      });
+      const { raw, signature } = signedBody(textMessagePayload("w-words", "155", "hello"));
+      const req = fakeReq("POST", WHATSAPP_WEBHOOK_PATH, { "x-hub-signature-256": signature });
+      handler(req, fakeRes());
+      req.emitBody(raw);
+      await flush();
+      assert.deepEqual(contexts, [{ locale: "hi", waPhoneNumber: "155", conversationId: "conv-155", token: "tok" }]);
+      assert.equal(seen[0].locale, "hi", "the same language reaches the turn");
+    });
+
+    it("a words resolver that throws never fails the message: it is processed with English words", async () => {
+      const seen: ChatTurnRequest[] = [];
+      const whatsapp: WhatsAppConfig = { ...CONFIG, words: () => { throw new Error("lookup failed"); } };
+      const handler = createWhatsAppHandler({
+        whatsapp, store: new MemoryStore(), events: new ServerEventBus(),
+        runTurn: async (request) => { seen.push(request); },
+      });
+      const { raw, signature } = signedBody(textMessagePayload("w-words-2", "155", "hello"));
+      const req = fakeReq("POST", WHATSAPP_WEBHOOK_PATH, { "x-hub-signature-256": signature });
+      const original = console.error;
+      console.error = () => {};
+      try {
+        handler(req, fakeRes());
+        req.emitBody(raw);
+        await flush();
+      } finally {
+        console.error = original;
+      }
+      assert.equal(seen.length, 1);
+      assert.equal(seen[0].message.content, "hello");
+    });
+  });
+
+  describe("renderMedia", () => {
+    const media = { kind: "media", type: "image", url: "https://example.com/a.jpg", caption: "Front" } as const;
+
+    /** Runs a turn that shows one media block; returns the Graph API call bodies it caused. */
+    async function sentFor(whatsapp: WhatsAppConfig): Promise<Array<Record<string, unknown>>> {
+      const sent: Array<Record<string, unknown>> = [];
+      const fetchImpl = (async (_url: string, init?: RequestInit) => {
+        if (typeof init?.body === "string") sent.push(JSON.parse(init.body));
+        return new Response("{}", { status: 200 });
+      }) as typeof fetch;
+      const handler = createWhatsAppHandler({
+        whatsapp, store: new MemoryStore(), events: new ServerEventBus(), fetchImpl,
+        runTurn: async (request, emitMessage) => {
+          emitMessage({ conversationId: request.conversationId, turnId: request.turnId, turnSequence: 1, timestamp: "t", event: { type: "ui", block: media } });
+        },
+      });
+      const { raw, signature } = signedBody(textMessagePayload("w-" + Math.random(), "155", "hi"));
+      const req = fakeReq("POST", WHATSAPP_WEBHOOK_PATH, { "x-hub-signature-256": signature });
+      handler(req, fakeRes());
+      req.emitBody(raw);
+      await flush();
+      return sent.filter((body) => body.type === "image");
+    }
+
+    it("sends the picture itself when no hook is set", async () => {
+      assert.equal((await sentFor(CONFIG)).length, 1);
+    });
+
+    it("a hook that returns true has sent it, so the built-in delivery is skipped; it is told who and what", async () => {
+      const calls: unknown[] = [];
+      const images = await sentFor({ ...CONFIG, renderMedia: (block, context) => { calls.push({ url: block.url, ...context }); return true; } });
+      assert.equal(images.length, 0);
+      assert.deepEqual(calls, [{ url: "https://example.com/a.jpg", waPhoneNumber: "155", conversationId: "155" }]);
+    });
+
+    it("a hook that returns false, or throws, lets the built-in delivery run", async () => {
+      assert.equal((await sentFor({ ...CONFIG, renderMedia: () => false })).length, 1);
+      const original = console.error;
+      console.error = () => {};
+      try {
+        assert.equal((await sentFor({ ...CONFIG, renderMedia: () => { throw new Error("upload failed"); } })).length, 1);
+      } finally {
+        console.error = original;
+      }
+    });
+  });
+
   it("does not re-process a message id it has already seen (de-duplication)", async () => {
     let callCount = 0;
     const store = new MemoryStore();

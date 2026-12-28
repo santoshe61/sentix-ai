@@ -59,6 +59,27 @@ export class WidgetEventBus {
   }
 
   /**
+   * Like `emit`, but every listener runs in its own try/catch: one that throws is logged and the
+   * rest still run. Synchronous (listeners are not awaited). Used where a broken host listener must
+   * never stop the widget from doing its normal work or starve the listeners after it: the
+   * `LinkEvent` and `SignalEvent` events.
+   *
+   * @param event The event name to fire.
+   * @param payload The payload handed (by reference) to every listener in turn.
+   */
+  emitIsolated<K extends WidgetEventName>(event: K, payload: WidgetEventMap[K]): void {
+    const list = this.listeners[event];
+    if (!list) return;
+    for (const fn of [...list]) {
+      try {
+        fn(payload);
+      } catch (error) {
+        console.error(`[chatbot] a "${event}" listener failed and was skipped:`, error);
+      }
+    }
+  }
+
+  /**
    * Like `emit`, but waits for each listener, one after the other in registration order, so a
    * listener may be `async` and may change the payload object before the next listener (and the
    * caller) sees it. Used for the one event whose listeners are allowed to change what happens

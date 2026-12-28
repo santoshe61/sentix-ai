@@ -83,6 +83,30 @@ export interface AttachmentsFeatureConfig {
   };
 }
 
+/**
+ * A video service the widget can show as an embedded player (YouTube and Vimeo are built in).
+ * The widget never uses the address a flow gave it as the player's address: it asks the provider
+ * to build it, and refuses anything that is not `https` on one of the provider's own `hosts`.
+ * Add one through `ChatbotConfigOptions.media.providers`; a provider with a built-in `id`
+ * replaces that built-in.
+ */
+export interface MediaProvider {
+  /** A short unique name, for example `"youtube"`. */
+  id: string;
+  /**
+   * Every host this provider may touch, lower-case: the hosts of the pages it recognises AND the
+   * host of the player it builds. A page on another host never matches; a player address on
+   * another host is refused.
+   */
+  hosts: string[];
+  /**
+   * Builds the player address from a recognised page address, or returns `null` when the address
+   * is not a video this provider can play. Read the video id with a strict pattern and put only
+   * that id into the player address.
+   */
+  embedUrl(url: URL): string | null;
+}
+
 /** Grouped, not one giant object — every option has a sensible default. */
 export interface ChatbotConfigOptions {
   identity: {
@@ -103,7 +127,37 @@ export interface ChatbotConfigOptions {
      *  third mode value (see enterFullscreen/exitFullscreen on ChatbotWidget). */
     mode?: "floating" | "embedded";
   };
+  /** Pictures and videos the bot shows (`media` blocks). */
+  media?: {
+    /**
+     * Extra video services to embed, tried before the built-in YouTube and Vimeo (a provider with
+     * the same `id` replaces a built-in). See `MediaProvider`. An embedded video loads only after
+     * the visitor taps it, so nothing third-party is contacted until then.
+     */
+    providers?: MediaProvider[];
+    /**
+     * When set, a picture, poster or video is shown only if its host is in this list (a listed host
+     * also covers its subdomains). Anything else is shown as a plain link instead. Unset: any
+     * `https` host, which is what the protocol already requires.
+     */
+    allowedHosts?: string[];
+  };
   features?: {
+    /**
+     * Signals (`SignalEvent`): one-way notifications from the backend to the page.
+     */
+    signals?: {
+      /**
+       * Which built-in `sentix.*` signals the widget applies by itself when a server sends them
+       * (default: none, they are only delivered to your `SignalEvent` listeners). List exactly
+       * what you trust the backend to do to the widget: `"sentix.locale"` (switch the language
+       * used for later turns) and `"sentix.auth"` (a server can only sign the user out: the token
+       * is cleared). `true` means every built-in this version defines, convenient for demos but
+       * not for a locked-down page, because a future version may add more. A listener's
+       * `preventDefault()` always skips the built-in.
+       */
+      builtIn?: string[] | true;
+    };
     rating?: boolean;
     feedback?: boolean;
     attachments?: AttachmentsFeatureConfig;
@@ -165,7 +219,8 @@ export interface ChatbotConfigOptions {
      *  `features.confirmEndChat`), `formPendingPlaceholder` (see
      *  `features.lockInputOnFormRequest`), `retryLabel` (button on a retryable error),
      *  `configErrorMessage` (shown when `connection.apiUrl` is empty), `linkButtonBlocked`
-     *  (shown instead of a link button whose URL the widget refuses to open),
+     *  (shown instead of a link button whose URL the widget refuses to open), the media
+     *  card's `mediaLoadFailed`, `mediaBlocked`, `mediaOpen`, `mediaPlay` and `mediaClose`,
      *  `combineNonImage` / `combineTooLarge` (client-side refusals for an image-combining
      *  file request), and the location card's `locationShare`, `locationFinding`,
      *  `locationFound`, `locationSend`, `locationRetry`, `locationSkip`, `locationSharedText`

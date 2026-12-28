@@ -65,11 +65,18 @@ export interface UiEvent {
   signed?: SignedMessage;
 }
 
-export interface AuthenticationEvent {
-  type: "authentication";
-  /** Reflects "the client called setAuth with a non-null value" — a client-side claim, not a
-   *  server-verified fact. Nothing sensitive should ever be gated on this alone. */
-  isAuth: boolean;
+/**
+ * A one-way notification from the backend to the host page: the user picked a language, their
+ * session is no longer valid, a cart changed, anything the application defines. See `signal.ts`
+ * for the naming rules, the size limits and the built-in `sentix.*` names. It is not
+ * conversation content: it is never shown in the transcript and never reaches the model.
+ */
+export interface SignalEvent {
+  type: "signal";
+  /** `sentix.*` is reserved for built-ins; any other name belongs to the host application. */
+  name: string;
+  /** Plain JSON, at most 4 KiB and 5 levels deep (`signalProblem` enforces both). */
+  payload?: unknown;
 }
 
 export interface ErrorEvent {
@@ -88,7 +95,7 @@ export type ChatEvent =
   | ToolCallEvent
   | ToolResultEvent
   | UiEvent
-  | AuthenticationEvent
+  | SignalEvent
   | ErrorEvent
   | DoneEvent;
 

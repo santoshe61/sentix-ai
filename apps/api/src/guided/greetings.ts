@@ -1,9 +1,11 @@
+import type { GreetingRule } from "@sentix-ai/types";
 import { normalizeText } from "./matcher.js";
 
 /**
  * Recognises a plain greeting ("hi", "hiii", "hello", "good morning", "gud evening", "namaste",
  * "hi there") so the guided engine can answer it in kind instead of treating it as an
- * unrecognised menu choice. Zero dependencies, English plus a few common romanised greetings.
+ * unrecognised menu choice. Zero dependencies: English, a few common romanised greetings and a few
+ * native-script ones (Hindi, Punjabi, Arabic). A server adds its own through `GuidedServerConfig.greetings`.
  *
  * Only a text made entirely of greeting words (plus a few harmless fillers such as "there") counts:
  * "hello, I lost my parcel" is not a greeting and is read as the question it is.
@@ -35,20 +37,45 @@ const SINGLE_WORD: Array<{ pattern: RegExp; canonical: string }> = [
   { pattern: /^howdy$/, canonical: "Howdy" },
 ];
 
+/**
+ * Built-in greetings in other scripts, tried against the whole normalised text (so a greeting may
+ * be several words). Kept short on purpose: this is a starting set, and a server that serves another
+ * language adds its own rules (`GuidedServerConfig.greetings`) rather than growing this table.
+ */
+const NATIVE_GREETINGS: GreetingRule[] = [
+  { pattern: /^(नमस्ते|नमस्कार)( जी)?$/u, canonical: "नमस्ते" }, // Hindi
+  { pattern: /^सत(ि)? श्री अकाल$/u, canonical: "सत श्री अकाल" }, // Hindi spelling of the Punjabi greeting
+  { pattern: /^ਸਤ(ਿ)? ਸ੍ਰੀ ਅਕਾਲ$/u, canonical: "ਸਤ ਸ੍ਰੀ ਅਕਾਲ" }, // Punjabi
+  { pattern: /^(السلام عليكم|مرحبا)$/u, canonical: "السلام عليكم" }, // Arabic
+];
+
 /** Longest text, in words, still considered a greeting; keeps the check cheap and strict. */
 const MAX_WORDS = 6;
 
 /**
  * Detects a greeting.
  *
+ * Rules are tried in this order: the `extra` rules the server configured, then the built-in
+ * native-script rules (both against the whole normalised text), then the built-in word-by-word
+ * English and romanised logic. The first hit wins, so a server can override a built-in answer.
+ *
  * @param text Raw text from the user.
+ * @param extra Extra rules from `GuidedServerConfig.greetings`. A rule whose pattern has the `g`
+ *   or `y` flag is skipped (those flags make `RegExp.test` remember its position between calls).
  * @returns The greeting to answer with, capitalised ("Hi", "Good morning", "Namaste"), or `null`
  *   when the text is not purely a greeting. A time-of-day greeting wins over a plain one in a
  *   combined text ("hi, good evening" answers "Good evening").
  */
-export function detectGreeting(text: string): string | null {
-  const words = normalizeText(text).split(" ").filter((word) => word.length > 0);
+export function detectGreeting(text: string, extra: readonly GreetingRule[] = []): string | null {
+  const whole = normalizeText(text);
+  const words = whole.split(" ").filter((word) => word.length > 0);
   if (words.length === 0 || words.length > MAX_WORDS) return null;
+
+  // Whole-text rules first: they can describe a multi-word greeting the word loop below cannot.
+  for (const rule of [...extra, ...NATIVE_GREETINGS]) {
+    if (rule.pattern.global || rule.pattern.sticky) continue;
+    if (rule.pattern.test(whole)) return rule.canonical;
+  }
 
   let first: string | null = null;
   let timeOfDay: string | null = null;

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { IntentCandidate } from "@sentix-ai/types";
-import { boundedEditDistance, createBuiltinMatcher, normalizeText } from "./matcher.js";
+import { boundedEditDistance, createBuiltinMatcher, normalizeText, tokenize } from "./matcher.js";
 
 const candidates: IntentCandidate[] = [
   { value: "bill", label: "Pay my bill", phrases: ["payment", "invoice"] },
@@ -128,4 +128,68 @@ test("matcher: suggestThreshold is configurable, and at or above the threshold i
 test("matcher: a candidate's phrases route to it", () => {
   const match = createBuiltinMatcher()("I forgot my password", candidates, ctx);
   assert.equal(match?.value, "password");
+});
+
+// ---------------------------------------------------------------------------------------------
+// Script-aware normalisation. Accent marks are dropped only on Latin / Greek / Cyrillic letters
+// ("café" equals "cafe"); in every other script a combining mark (a vowel sign, a virama) is part
+// of the word and must survive, otherwise different words collapse into one.
+// ---------------------------------------------------------------------------------------------
+
+test("normalizeText: Latin, Greek and Cyrillic accents are still removed", () => {
+  assert.equal(normalizeText("Crème Brûlée"), "creme brulee");
+  assert.equal(normalizeText("Ελληνικά"), "ελληνικα");
+  assert.equal(normalizeText("Привёт"), "привет");
+});
+
+test("normalizeText: Devanagari, Gurmukhi, Bengali and Tamil keep their vowel signs", () => {
+  assert.equal(normalizeText("नमस्ते"), "नमस्ते");
+  assert.equal(normalizeText("ਸਤ ਸ੍ਰੀ ਅਕਾਲ"), "ਸਤ ਸ੍ਰੀ ਅਕਾਲ");
+  assert.equal(normalizeText("বাংলা"), "বাংলা");
+  assert.equal(normalizeText("தமிழ்"), "தமிழ்");
+});
+
+test("normalizeText: words that differ only by a vowel sign stay different", () => {
+  // क (ka) + ा (aa sign) is "kaa"; क + ी (ii sign) is "kii". They used to both become "क".
+  assert.notEqual(normalizeText("का"), normalizeText("की"));
+});
+
+test("normalizeText: a precomposed and a decomposed nukta letter compare equal", () => {
+  assert.equal(normalizeText("\u0958"), normalizeText("\u0915\u093C"));
+});
+
+test("normalizeText: zero-width joiners inside a word do not split it", () => {
+  assert.equal(normalizeText("क्\u200Dष"), normalizeText("क्ष"));
+});
+
+test("normalizeText: Arabic harakat are kept, punctuation still separates words", () => {
+  assert.equal(normalizeText("السلام، عليكم!"), "السلام عليكم");
+  assert.equal(normalizeText("مَرْحَبًا"), "مَرْحَبًا");
+});
+
+test("matcher: native-script phrases pick the right entry", () => {
+  const native: IntentCandidate[] = [
+    { value: "bill", label: "बिल भुगतान", phrases: ["भुगतान", "चालान"] },
+    { value: "plan", label: "प्लान बदलें", phrases: ["अपग्रेड"] },
+  ];
+  const matcher = createBuiltinMatcher();
+  assert.equal(matcher("मुझे चालान देखना है", native, ctx)?.value, "bill");
+  assert.equal(matcher("प्लान बदलें", native, ctx)?.value, "plan");
+});
+
+test("matcher: native script and romanised phrases on one entry both match", () => {
+  const mixed: IntentCandidate[] = [
+    { value: "bill", label: "बिल भुगतान", phrases: ["bill bhugtan", "payment"] },
+    { value: "plan", label: "प्लान बदलें", phrases: ["plan badlo"] },
+  ];
+  const matcher = createBuiltinMatcher();
+  assert.equal(matcher("bill bhugtan", mixed, ctx)?.value, "bill");
+  assert.equal(matcher("बिल भुगतान", mixed, ctx)?.value, "bill");
+});
+
+test("matcher: plural stripping applies to Latin words only", () => {
+  const items: IntentCandidate[] = [{ value: "a", label: "Bills", phrases: [] }];
+  assert.equal(createBuiltinMatcher()("bill", items, ctx)?.value, "a");
+  // A Devanagari word ending in the letter that looks like nothing in Latin must not lose a character.
+  assert.equal(tokenize("बिल्स", new Set()).join(""), "बिल्स");
 });

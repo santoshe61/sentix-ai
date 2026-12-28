@@ -282,6 +282,63 @@ export interface LinkButtonBlock {
   display?: "button" | "text";
 }
 
+/** Longest `url` or `poster` a media block may carry, in characters. */
+export const MAX_MEDIA_URL_LENGTH = 2048;
+/** Most media blocks one message node or one action result may show. Keeps a node a screen, not a gallery. */
+export const MAX_MEDIA_PER_RESULT = 10;
+/** Longest `caption` of a media block, in characters. */
+export const MAX_MEDIA_CAPTION_LENGTH = 300;
+/** Longest `fallback` text of a media block, in characters. */
+export const MAX_MEDIA_FALLBACK_LENGTH = 1000;
+
+/**
+ * A picture or a video shown in the conversation, with an optional caption. It is not a question:
+ * it never waits for an answer, never locks the composer and never counts as an unanswered block
+ * (same stance as `LinkButtonBlock`).
+ *
+ * - `type: "image"`: a picture at `url`.
+ * - `type: "video"`: a video file at `url` (for example `.mp4`), or a page of a video provider the
+ *   widget knows how to embed (YouTube and Vimeo by default; a host can add its own).
+ *
+ * `url` and `poster` must be `https` (see `isHttpsMediaUrl`). The server never fetches them; the
+ * viewer's browser (or, on WhatsApp, Meta) does. A block that fails these checks is not sent: the
+ * flow's `fallback` text (or the caption) goes out instead, so the viewer still gets the link.
+ * `fallback` is also what an older widget or a channel that cannot show media falls back to.
+ */
+export interface MediaBlock {
+  kind: "media";
+  type: "image" | "video";
+  url: string;
+  /** Short text shown with the media (and used as the image's alternative text). */
+  caption?: string;
+  /** A still picture shown before a video is played. `https` only. */
+  poster?: string;
+  /** Plain text for places that cannot show the media: an older widget, a channel without media
+   *  support, or a media file that failed to load. May contain the link. */
+  fallback?: string;
+}
+
+/**
+ * Whether `value` is a URL the media block may carry: an absolute `https` URL, at most
+ * `MAX_MEDIA_URL_LENGTH` characters, with no user name or password, and no whitespace or control
+ * characters (which browsers normalise in surprising ways). Relative paths are refused on purpose:
+ * unlike a link, a media URL is fetched by the viewer's client or by a third party (Meta), so it
+ * must name its host.
+ *
+ * @param value The candidate URL.
+ * @returns `true` when it is acceptable.
+ */
+export function isHttpsMediaUrl(value: unknown): value is string {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_MEDIA_URL_LENGTH) return false;
+  if (/[\u0000-\u0020\u007f\\]/.test(value)) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && parsed.username === "" && parsed.password === "" && parsed.hostname !== "";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * May only be produced from tool output, never the model's freeform text — enforced by the
  * Execution/Security Gateway's output validation, not by this type. The framework treats `url`
@@ -323,7 +380,8 @@ export type KnownUiBlock =
   | FormBlock
   | DownloadArtifactBlock
   | RequestOriginalAttachmentBlock
-  | LinkButtonBlock;
+  | LinkButtonBlock
+  | MediaBlock;
 
 /** A widget encountering an unrecognized `kind` renders a safe fallback rather than crashing —
  *  see the Protocol versioning & compatibility decision. This is that fallback's wire shape. */
@@ -343,6 +401,7 @@ const KNOWN_UI_BLOCK_KINDS = new Set<string>([
   "download_artifact",
   "request_original_attachment",
   "link_button",
+  "media",
 ]);
 
 /** Rule fields a `text_input` carried before `validations` existed. Refused by `isUiBlock`. */
@@ -537,6 +596,14 @@ export function isUiBlock(value: unknown): value is UiBlock {
         typeof v.url === "string" &&
         v.url.length > 0 &&
         (v.display === undefined || v.display === "button" || v.display === "text")
+      );
+    case "media":
+      return (
+        (v.type === "image" || v.type === "video") &&
+        isHttpsMediaUrl(v.url) &&
+        (v.caption === undefined || (typeof v.caption === "string" && v.caption.length <= MAX_MEDIA_CAPTION_LENGTH)) &&
+        (v.poster === undefined || isHttpsMediaUrl(v.poster)) &&
+        (v.fallback === undefined || (typeof v.fallback === "string" && v.fallback.length <= MAX_MEDIA_FALLBACK_LENGTH))
       );
     case "download_artifact":
       return (

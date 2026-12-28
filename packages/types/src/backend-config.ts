@@ -1,3 +1,4 @@
+import type { AttachmentAccept, MediaBlock } from "@sentix-ai/protocol";
 import type { z } from "zod";
 import type { LanguageModel } from "ai";
 import type { ToolDefinition } from "./tool.js";
@@ -34,6 +35,89 @@ export interface AiConfig<TAuthUser = unknown> {
    */
   model: LanguageModel | ((context: TurnResolutionContext<TAuthUser>) => LanguageModel | Promise<LanguageModel>);
   temperature?: number;
+}
+
+/**
+ * Every word and phrase the WhatsApp channel writes itself (the controls and instructions around a
+ * question, as opposed to your flow's own text). English by default; `WhatsAppConfig.words` returns
+ * overrides per inbound message so they can follow the user's language. Entries that take
+ * arguments are functions, because word order differs between languages.
+ *
+ * The three reply words (`skipWord`, `acceptWord`, `cancelWord`) are also what a visitor may type.
+ * A reply is read against the translated word AND the English default, so a user who types
+ * English is never trapped.
+ *
+ * Meta limits what fits: a reply-button title is 20 characters, a list row title 24, its
+ * description 72, a URL button 20. Longer text is cut by the channel; translated words are
+ * often longer than English, so keep `listButton` short (24 characters at most).
+ */
+export interface WhatsAppWords {
+  /** What to type to skip an optional question. */
+  skipWord: string;
+  /** What to type to accept the suggested (pre-filled) answer. */
+  acceptWord: string;
+  /** What to type to stop answering a question. */
+  cancelWord: string;
+  /** Sent after the user cancels a question. */
+  cancelled: string;
+  /** Sent when a file arrives while no file was asked for. */
+  noFilesNow: string;
+  /** Sent when a sticker arrives. */
+  noStickers: string;
+  /** The button that opens a list of choices. */
+  listButton: string;
+  /** Between a link's label and its URL when a link cannot be a button: `Label: https://...`. */
+  linkFallbackJoin: string;
+  /** Under a numbered list of single choices. */
+  replyWithNumber: string;
+  /** Under a numbered list of several choices. */
+  replyWithNumbers: string;
+  /** Added under an optional question's choices: ` Or reply skip.` */
+  orReplySkip: (skip: string) => string;
+  /** Tells the user a suggested answer exists: `Suggested: 560001. Reply ok to use it.` */
+  suggested: (shown: string, accept: string) => string;
+  /** The first words of a file request: `Send a photo`. `what` comes from `describeAccept`. */
+  sendFile: (what: string) => string;
+  /** The size limit of a file request: `up to 5 MB`. */
+  upToMB: (mb: number | string) => string;
+  /** Said for a file request that takes several files. */
+  onePerMessage: string;
+  /** Refusal for a file of a type that is not accepted: `That file type isn't accepted. Please send a PDF.` */
+  fileTypeRefused: (what: string) => string;
+  /** How to get out of a required question: `Reply cancel to stop.` */
+  exitRequired: (cancel: string) => string;
+  /** How to get out of an optional question. */
+  exitOptional: (skip: string, cancel: string) => string;
+  /** The expected kind of a typed answer, by input type. */
+  inputKind: { email: string; tel: string; number: string; url: string; date: string };
+  /** `Please send an email address (at least 3).` `kind` is an `inputKind` entry, `range` the bounds text or `""`. */
+  pleaseSend: (kind: string, range: string) => string;
+  /** A length or value rule with no input kind: `Length or value: at least 3.` */
+  lengthOrValue: (range: string) => string;
+  /** A bound in a range text. */
+  atLeast: (n: number | string) => string;
+  /** A bound in a range text. */
+  atMost: (n: number | string) => string;
+  /** The words a visitor sees for an accepted file kind. Defaults to the protocol's English `describeAccept`. */
+  describeAccept?: (accept: AttachmentAccept) => string;
+  /** The button that opens a form (Meta's Flow button, 30 characters at most). */
+  flowButton: string;
+  /** The submit button inside a form Flow. */
+  flowSubmit: string;
+  /** Asked at the end of a form sent as plain questions. */
+  answerInOneMessage: string;
+}
+
+/** What a `WhatsAppConfig.words` resolver is told: who the inbound message is from and which language. */
+export interface WhatsAppWordsContext {
+  /** The language from `WhatsAppConfig.resolveLocale`, if any. */
+  locale?: string;
+  /** The sender's number (E.164, no leading "+"). */
+  waPhoneNumber: string;
+  /** The conversation this message belongs to (after `mapIdentity`). */
+  conversationId: string;
+  /** The token `mapIdentity` returned, if any. (The verified user is resolved later, inside the turn.) */
+  token?: unknown;
 }
 
 export interface WhatsAppConfig {
@@ -77,6 +161,37 @@ export interface WhatsAppConfig {
   mapIdentity?: (
     waPhoneNumber: string,
   ) => { conversationId: string; token?: unknown } | Promise<{ conversationId: string; token?: unknown }>;
+  /**
+   * The language to use for an inbound message's sender (E.164, no leading "+"), as a short
+   * BCP-47-style tag such as `"hi"` or `"en-IN"`. WhatsApp itself sends no locale, so without this
+   * the turn has none: the guided `strings` resolver and `ctx.locale` see `undefined`, and the model
+   * is not told a language. Typically a lookup of the customer's stored preference by phone number.
+   * Optional. Called once per inbound message; a value that is not a valid tag, a rejected promise
+   * or a throw is ignored (the turn simply has no locale), never fails the message.
+   */
+  resolveLocale?: (waPhoneNumber: string) => string | undefined | Promise<string | undefined>;
+  /**
+   * The words the channel writes itself (button titles, "Reply with a number.", skip / ok / cancel,
+   * ...) for one inbound message, so a translated flow does not show English controls under
+   * translated text. Return only what you want to change; the rest stays English. Called once per
+   * inbound message with the language and who is asking; may be async. A throw or an unusable
+   * value falls back to English for that message and is logged. See `WhatsAppWords`.
+   */
+  words?: (context: WhatsAppWordsContext) => Partial<WhatsAppWords> | Promise<Partial<WhatsAppWords>>;
+  /**
+   * Takes over sending a `media` block (a picture or video a flow or tool showed). Called with the
+   * block and who it is for, before the built-in delivery. Return `true` when you sent it yourself
+   * (for example by uploading the file to Meta and sending it by media id, which supports files the
+   * public link rules cannot, or a video larger than the link limit); return `false` to let the
+   * built-in delivery run. A throw is logged and counts as `false`.
+   *
+   * Built-in delivery: a picture as an image message with its caption; a video file (`.mp4` or
+   * `.3gp`) as a video message; any other video address as a text message with the link (WhatsApp
+   * shows its own preview). Meta fetches the file from the address itself (the server never does),
+   * accepts videos up to 16 MB, and answers with an error for a file it cannot use; that error is
+   * caught and the caption with the link is sent as text instead.
+   */
+  renderMedia?: (media: MediaBlock, context: { waPhoneNumber: string; conversationId: string }) => boolean | Promise<boolean>;
 }
 
 /**

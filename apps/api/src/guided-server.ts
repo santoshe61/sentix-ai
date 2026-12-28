@@ -13,6 +13,7 @@ import { GuidedEngine, deriveUserBindingKey } from "./guided/engine.js";
 import { createBuiltinMatcher } from "./guided/matcher.js";
 import { resolveGuidedStrings } from "./guided/strings.js";
 import { validateFlow } from "./guided/validate-flow.js";
+import { hasToken, tokenRejectedSignal } from "./signals.js";
 
 /**
  * Entry point of the `sentix-ai/guided` subpath: a chatbot that follows a fixed menu tree and
@@ -113,7 +114,10 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
 
   const events = new ServerEventBus();
   const store = isStoreInstance(config.store) ? config.store : new TieredStore(config.store);
-  const strings = resolveGuidedStrings(config.strings);
+  // A function is resolved per turn by the engine; the table here is the base it is merged over
+  // (and what the few messages that cannot know the user yet, such as an unexpected failure, use).
+  const stringsResolver = typeof config.strings === "function" ? config.strings : undefined;
+  const strings = resolveGuidedStrings(typeof config.strings === "function" ? undefined : config.strings);
   const ttl = config.conversationTtlSeconds ?? DEFAULT_CONVERSATION_TTL_SECONDS;
   const hasAttachNodes = Object.values(config.flow.nodes).some((node) => node.kind === "attach");
 
@@ -121,6 +125,9 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
     flow: config.flow,
     store,
     strings,
+    stringsResolver,
+    greetings: config.greetings,
+    commands: config.commands,
     matchIntent: config.matchIntent ?? createBuiltinMatcher(),
     conversationTtlSeconds: ttl,
     onStep: (step) => events.emit("guidedStep", step),
@@ -208,6 +215,8 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
       }
 
       const authUser = await resolveUser(request);
+      // A token the client presented but `verifyAuth` did not accept: tell the page it is signed out.
+      if (config.verifyAuth && authUser === undefined && hasToken(request.token)) emitEvent(tokenRejectedSignal());
       await enforceRateLimits(request, authUser);
       const files = await collectFiles(request, attachmentFiles);
 

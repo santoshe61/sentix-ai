@@ -11,6 +11,7 @@ import {
   type FormAnswer,
   type FormBlock,
   type LinkButtonBlock,
+  type MediaBlock,
   type LocationAnswer,
   type LocationRequestBlock,
   type OptionsBlock,
@@ -27,6 +28,7 @@ import { CardHint } from "./CardHint.js";
 import { SelectCard } from "./SelectInput.js";
 import { LocationCard } from "./LocationCard.js";
 import { FormCard } from "./FormCard.js";
+import { MediaCard } from "./MediaCard.js";
 
 interface MessageItemProps {
   item: TranscriptItem;
@@ -39,6 +41,8 @@ interface MessageItemProps {
    *  the host's `FormEvent` listeners change them (see `ChatbotWidgetImpl.reviewFiles`). Resolves
    *  to the files to carry on with. When missing, the files go on unchanged. */
   onReviewFiles?: (itemId: string, files: File[]) => Promise<File[]>;
+  /** A bot link was clicked; return `true` to stop the browser following it (`LinkEvent`). */
+  onLinkClick?: (link: { url: string; label: string; newTab: boolean; display: "button" | "text" }) => boolean;
   /** `features.attachments`, forwarded from `Window.tsx`/`MessageList.tsx` — see
    *  `attachment-optimize.ts`'s `optimizeAttachment`. Only reaches `AttachmentCard` (the
    *  `attachment_request` block renderer); other block kinds ignore it. */
@@ -55,7 +59,7 @@ interface MessageItemProps {
  * sharing the same "agent avatar + bubble" outer shell, so splitting further would mostly
  * duplicate that shell across files rather than remove real duplication.
  */
-export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, onReviewFiles, attachments, onRetry, strings }: MessageItemProps) {
+export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, onReviewFiles, onLinkClick, attachments, onRetry, strings }: MessageItemProps) {
   switch (item.kind) {
     case "system_notice":
       return (
@@ -105,7 +109,7 @@ export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, 
       return (
         <div class="sentix-row">
           <AgentAvatar agentIdentity={agentIdentity} primaryColor={primaryColor} />
-          <UiBlockCard item={item} primaryColor={primaryColor} onAnswerBlock={onAnswerBlock} onReviewFiles={onReviewFiles} attachments={attachments} strings={strings} />
+          <UiBlockCard item={item} primaryColor={primaryColor} onAnswerBlock={onAnswerBlock} onReviewFiles={onReviewFiles} onLinkClick={onLinkClick} attachments={attachments} strings={strings} />
         </div>
       );
 
@@ -151,6 +155,7 @@ function UiBlockCard({
   primaryColor,
   onAnswerBlock,
   onReviewFiles,
+  onLinkClick,
   attachments,
   strings,
 }: {
@@ -158,6 +163,7 @@ function UiBlockCard({
   primaryColor: string;
   onAnswerBlock: MessageItemProps["onAnswerBlock"];
   onReviewFiles?: MessageItemProps["onReviewFiles"];
+  onLinkClick?: MessageItemProps["onLinkClick"];
   attachments?: AttachmentsFeatureConfig;
   strings?: Record<string, string>;
 }) {
@@ -278,6 +284,9 @@ function UiBlockCard({
       );
     }
 
+    case "media":
+      return <MediaCard block={block as MediaBlock} strings={strings} />;
+
     case "link_button": {
       const b = block as LinkButtonBlock;
       // The URL comes from a flow or tool, so it is checked here, not trusted. A refused URL is
@@ -291,10 +300,17 @@ function UiBlockCard({
         );
       }
       const newTab = b.newTab !== false;
+      const display = b.display === "text" ? "text" : "button";
+      // Lets a host listener take over the navigation (`LinkEvent`). Skipped when the visitor asked the
+      // browser for something specific (modifier keys, a non-primary button), which the browser handles.
+      const onClick = (event: MouseEvent): void => {
+        if (!onLinkClick || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (onLinkClick({ url: href, label: b.label, newTab, display })) event.preventDefault();
+      };
       // `display: "text"` is an ordinary text link in the conversation, not a filled button.
-      if (b.display === "text") {
+      if (display === "text") {
         return (
-          <a class="sentix-link-text" href={href} target={newTab ? "_blank" : "_self"} rel="noopener noreferrer" style={{ color: primaryColor }}>
+          <a class="sentix-link-text" href={href} target={newTab ? "_blank" : "_self"} rel="noopener noreferrer" style={{ color: primaryColor }} onClick={onClick}>
             {b.label}
           </a>
         );
@@ -306,6 +322,7 @@ function UiBlockCard({
           target={newTab ? "_blank" : "_self"}
           rel="noopener noreferrer"
           style={{ background: primaryColor }}
+          onClick={onClick}
         >
           {b.label}
         </a>

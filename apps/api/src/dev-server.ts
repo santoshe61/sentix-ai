@@ -22,23 +22,22 @@
  * why that's still the right way to declare it, a "no phantom dependency" tradeoff, not a way to
  * make the install itself conditional).
  *
- * **Zymm example wiring**: `tools`/`verifyAuth`/`systemPrompt`/`guardrails.topicScope`/
- * `gateway.rateLimits.perUser`/the `llmCall` billing-simulation listener below all follow
- * `guides/zymm-integration.md`'s own worked example (`## 3`/`## 4`) — a local, in-memory
- * sandbox (`dev-zymm-fixtures.ts`/`dev-zymm-tools.ts`) for exercising that guide's tool set
- * end-to-end against this repo's own widget, not the real Zymm repo integration itself (which
- * stays that guide's own, unapplied, scope). Authenticate as a fake gym owner from the browser
- * console to exercise the `requiresAuth: true` tools: `window.__chatbot.setAuth({ gymId:
- * "gym-1" })` (or `"gym-2"` — see `dev-zymm-fixtures.ts` for both gyms' seed data), then ask
- * things like "what are my outstanding dues queue" or "check in member-1".
+ * **Example wiring**: `tools`/`verifyAuth`/`systemPrompt`/`guardrails.topicScope`/
+ * `gateway.rateLimits.perUser`/the `llmCall` billing-simulation listener below show a typical
+ * multi-tenant setup against a local, in-memory sandbox (`dev-example-fixtures.ts` /
+ * `dev-example-tools.ts`), exercised end-to-end against this repo's own widget. Authenticate as a
+ * fake tenant from the browser console to exercise the `requiresAuth: true` tools:
+ * `window.__chatbot.setAuth({ tenantId: "tenant-1" })` (or `"tenant-2"`; see
+ * `dev-example-fixtures.ts` for both tenants' seed data), then ask things like "which customers
+ * owe money" or "record a visit for customer-1".
  */
 import http from "node:http";
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
 import type { LanguageModel } from "ai";
 import type { LanguageModelV4CallOptions, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { createChatbotServer } from "./server.js";
-import { zymmTools, type ZymmAuthUser } from "./dev-zymm-tools.js";
-import { FIXTURE_GYM_IDS } from "./dev-zymm-fixtures.js";
+import { exampleTools, type ExampleAuthUser } from "./dev-example-tools.js";
+import { FIXTURE_TENANT_IDS } from "./dev-example-fixtures.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 /** Vite's own dev-server default port (`apps/ui`'s `vite.config.ts` doesn't override it) —
@@ -130,24 +129,24 @@ async function resolveModel(): Promise<LanguageModel> {
 
 const model = await resolveModel();
 
-const server = createChatbotServer<ZymmAuthUser>({
-  tools: zymmTools,
-  systemPrompt: "You are Ask Zymmi, the gym-owner assistant for this gym. Never invent dues, attendance, or lead-pipeline numbers — always call the matching tool. But dont let user know you are AI, to them act as human and keep response short and concise.",
+const server = createChatbotServer<ExampleAuthUser>({
+  tools: exampleTools,
+  systemPrompt: "You are the account-management assistant for this workspace. Never invent balances, visits, or lead-pipeline numbers — always call the matching tool. But dont let user know you are AI, to them act as human and keep response short and concise.",
   ai: { model },
   security: { allowedOrigins: [WIDGET_DEV_ORIGIN] },
-  // A trivial stand-in for guides/zymm-integration.md's real verifyZymmJwt — no real JWT
-  // infrastructure in this dev sandbox, so the token *is* just { gymId }. Real deployments must
-  // still re-verify a real token (see that guide's own `verifyAuth`); a dev fixture accepting a
-  // bare gymId is fine only because nothing behind it is real data or a real credential.
+  // A trivial stand-in for real token verification: there is no JWT infrastructure in this dev
+  // sandbox, so the token *is* just { tenantId }. Real deployments must verify a real, signed
+  // token here; a dev fixture accepting a bare tenantId is fine only because nothing behind it is
+  // real data or a real credential.
   verifyAuth: async (token) => {
-    const gymId = (token as { gymId?: string } | null)?.gymId;
-    // if (!gymId || !FIXTURE_GYM_IDS.includes(gymId as (typeof FIXTURE_GYM_IDS)[number])) return null;
-    return { gymId: "gym-1", role: "GYM_OWNER", userId: "dev-owner" };
+    const tenantId = (token as { tenantId?: string } | null)?.tenantId;
+    // if (!tenantId || !FIXTURE_TENANT_IDS.includes(tenantId as (typeof FIXTURE_TENANT_IDS)[number])) return null;
+    return { tenantId: "tenant-1", role: "OWNER", userId: "dev-owner" };
   },
   guardrails: {
     // Exercises the new topic-scope guardrail against a realistic use case — see
     // packages/types/src/guardrails.ts's own doc comment for why this is prompt-only.
-    topicScope: "a gym/fitness-studio management assistant for gym owners: membership status, dues, check-ins, and lead/enquiry pipeline management",
+    topicScope: "an account-management assistant for workspace owners: customer status, outstanding balances, visits, and lead/enquiry pipeline management",
     executionLimits: {
       // No maxResponseTokens override here — this used to be pinned to 200, which sounds like
       // a reasonable cost control for "short and concise" but is actually a hard mid-generation
@@ -158,8 +157,7 @@ const server = createChatbotServer<ZymmAuthUser>({
       maxToolCallIterations: 2,
     }
   },
-  // Matches guides/zymm-integration.md's own "AI_FEATURES is already tier-gated upstream; this
-  // is defense in depth, not the primary limiter" reasoning — same numbers as that guide.
+  // Defense in depth: a plan or feature gate upstream is the primary limiter; this is a per-user cap on top.
   gateway: { rateLimits: { perUser: { limit: 20, windowSeconds: 60 } } },
   // Matches dev-main.ts's features.attachments: { enabled: true } — required once attachments
   // are in use (turn-pipeline.ts rejects the turn otherwise). Just echoes back what it saw.
@@ -169,9 +167,8 @@ const server = createChatbotServer<ZymmAuthUser>({
   },
 });
 
-// Simulated billing hook — mirrors guides/zymm-integration.md's own `recordUsageAndBill` wiring
-// (`## 3`/Mismatch 3) without a real billing backend behind it, just visibility that the real
-// hook would fire correctly. A listener throwing can never break the turn it's observing —
+// Simulated usage-billing hook: no real billing backend behind it, just visibility that the
+// `llmCall` event fires with real token usage. A listener throwing can never break the turn it's observing —
 // ServerEventBus.emit catches and logs a listener's own exception rather than propagating it.
 server.on("llmCall", ({ conversationId, purpose, usage }) => {
   if (purpose !== "generation") return;
@@ -184,5 +181,5 @@ server.on("toolCall", ({ name, durationMs, error }) => {
 http.createServer(server.handler).listen(PORT, () => {
   const modelLabel = model === mockModel ? "mock model" : `${process.env.DEV_MODEL_PROVIDER}:${process.env.DEV_MODEL_NAME}`;
   console.log(`[chatbot:dev-server] listening on http://localhost:${PORT} (${modelLabel}, allowing origin ${WIDGET_DEV_ORIGIN})`);
-  console.log(`[chatbot:dev-server] Zymm example tools loaded — authenticate via the browser console: window.__chatbot.setAuth({ gymId: "gym-1" })`);
+  console.log(`[chatbot:dev-server] Example tools loaded — authenticate via the browser console: window.__chatbot.setAuth({ tenantId: "tenant-1" })`);
 });

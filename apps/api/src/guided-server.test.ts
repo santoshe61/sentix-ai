@@ -168,6 +168,17 @@ describe("createGuidedServer — turns over real HTTP", () => {
     assert.deepEqual(texts(loggedIn), ["Your account"]);
   });
 
+  it("tells the page it is signed out when a presented token is not accepted, and stays quiet for anonymous or valid callers", async () => {
+    const rejected = await turn("c-rejected", { content: "" }, { token: "expired-token" });
+    assert.deepEqual(rejected.filter((e) => e.type === "signal"), [{ type: "signal", name: "sentix.auth", payload: { isAuth: false } }]);
+    const valid = await turn("c-valid-token", { content: "" }, { token: "good" });
+    assert.ok(!valid.some((e) => e.type === "signal"));
+    for (const anonymous of [{}, { token: null }, { token: "" }]) {
+      const events = await turn(`c-anon-${nextTurnId()}`, { content: "" }, anonymous);
+      assert.ok(!events.some((e) => e.type === "signal"), JSON.stringify(anonymous));
+    }
+  });
+
   it("does not leak the text of a verifyAuth failure", async () => {
     const events = await turn("c-auth-boom", { content: "hi" }, { token: "boom" }).catch(() => []);
     const everything = JSON.stringify(events);

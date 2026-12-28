@@ -35,6 +35,7 @@ import { claimConversation } from "../auth/user-binding.js";
 import { moderateContent, moderateWithModel } from "../guardrails/moderation.js";
 import { verifyAttachments } from "../guardrails/attachment-security.js";
 import { ServerEventBus } from "../server-event-bus.js";
+import { hasToken, tokenRejectedSignal } from "../signals.js";
 
 /**
  * Every default below is a plain numeric literal, deliberately — this module never reads
@@ -206,6 +207,9 @@ export async function runTurnPipeline<TAuthUser>(
 
     const suggestion = await runSuggestTools(deps, request);
     const authUser = await runVerifyAuth(deps, request);
+    // A token the client presented but `verifyAuth` did not accept (expired, revoked, invalid): tell
+    // the page, so it can sign the user out. An anonymous visitor (no token) is told nothing.
+    if (deps.verifyAuth && authUser === undefined && hasToken(request.token)) emitEvent(tokenRejectedSignal());
     await enforceRateLimits(deps, request, authUser);
 
     // Resolved once, right here — the one point in the pipeline where both `authUser` (just

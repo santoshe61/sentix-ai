@@ -504,6 +504,10 @@ export class MockTransport implements Transport {
         emit({ type: "text", content: "Some links that might help." });
         emit({ type: "ui", block: { kind: "link_button", label: "Open the help centre", url: "https://example.com/help", display: "button" } });
         emit({ type: "ui", block: { kind: "link_button", label: "Read the warranty terms", url: "https://example.com/warranty", display: "text", newTab: true } });
+        // Media demo: a picture, a video file and an embedded player (it loads only after a tap).
+        emit({ type: "text", content: "And a few pictures and a video." });
+        emit({ type: "ui", block: { kind: "media", type: "image", url: "https://picsum.photos/seed/sentix/600/400", caption: "A sample picture" } });
+        emit({ type: "ui", block: { kind: "media", type: "video", url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", caption: "A sample video (tap to play)" } });
         break;
       }
       // Turn 28+: everything above answered (or any further message) → final confirmation, no

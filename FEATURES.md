@@ -310,7 +310,9 @@ On the widget set `features: { startOnOpen: true }` so the menu appears when the
 | `security` | Same as AI mode (`allowedOrigins`, `trustedProxy`, ...). |
 | `gateway` | Only `rateLimits` and `maxAttachmentRequestBytes` apply. |
 | `matchIntent` | Replace the built-in keyword matcher: `(text, candidates, ctx) => match`. An error counts as "no match". See "Writing a `matchIntent`" below. |
-| `strings` | Override any text the engine writes itself (see below). |
+| `strings` | Override any text the engine writes itself (see below). An object applies to everyone; a function `({ locale, authUser, conversationId }) => Partial<GuidedStrings>` (async allowed) is called every turn, so the texts can follow the user's language. |
+| `commands` | Extra typed phrases that mean "go back to the start", added to the built-in English ones (`menu`, `main menu`, `start over`, `restart`, `back`, `home`). Words of several languages can share the list. |
+| `greetings` | Extra greetings to recognise, `[{ pattern, canonical }]`; the pattern is tested against the whole normalised message and wins over the built-in ones. |
 | `conversationTtlSeconds` | How long conversation state is kept. |
 
 ### Node kinds
@@ -368,7 +370,11 @@ Return `null` for "nothing matches" (the flow's `onUnmatched` node is shown), or
 
 `unmatched`, `disambiguate`, `suggest`, `greeting` (default `"{greeting}!"`), `actionFailed`,
 `busy`, `conversationMismatch`, `menuLabel`, `invalidAnswer`, `tooManyFiles`, `fileTooLarge`,
-`optionsLabel`, `confirmQuestion`. Built-in texts are English.
+`optionsLabel`, `confirmQuestion`. Built-in texts are English. Pass `strings` as a function to resolve them
+per turn (see `guides/localising-a-guided-flow.md`); a throwing resolver falls back to the defaults.
+Every piece of text a flow author writes (`text`, `hint`, `prompt`, `skip.label`, `authRequired.text` and
+`linkLabel`, an `ask`'s `input`) can also be a function of the turn's context, so a flow can follow the
+user's language.
 
 Server events for guided mode: `guidedStep` (`{ conversationId, turnId, nodeId, matchedBy }`: the node reached
 and how the input was read, one of `selection`, `label`, `command`, `phrase`, `fuzzy` or `none`), plus
@@ -686,13 +692,21 @@ createChatbotServer({
 - Point Meta's webhook at `https://your-host/webhooks/whatsapp` with the same `verifyToken`.
 - Inbound webhooks are verified with `X-Hub-Signature-256` using `appSecret`. Without a valid
   signature a request is rejected.
+- `renderMedia(block, { waPhoneNumber, conversationId })` lets you send a picture or video yourself (for
+  example by uploading it to Meta); return `true` when you did. Without it, Meta fetches the file from its
+  address (videos up to 16 MB), and if Meta refuses it the caption and link are sent as text.
 - `mapIdentity` turns a sender's phone number into your `conversationId` and an optional auth token.
   The default uses the phone number for both.
+- `resolveLocale(phone)` gives the turn a language (WhatsApp sends none), and `words(context)` returns the
+  channel's own words (list button, "Reply with a number.", skip / ok / cancel, ...) for that language, so
+  a translated flow does not show English controls. A reply is read against the translated word and the
+  English one. See `guides/localising-a-guided-flow.md`.
 - Text and media both work; media goes through `processAttachment`. The same `whatsapp` object also
   works on `createGuidedServer`, so a guided flow answers on WhatsApp too.
 - Rich blocks are downgraded to WhatsApp message types: reply buttons for up to 3 short options, a
   list (with each option's description) for up to 10, numbered text for more or for `multiple`, a URL
-  button for `link_button`, a document or image link for downloads, and a plain message with a format
+  button for `link_button`, an image or video message for `media` (a video service's page goes out as a
+  link), a document or image link for downloads, and a plain message with a format
   hint for `text_input` and `attachment_request`.
 - **Answering:** a tap is always an answer; after a question the next typed reply or file is the
   answer and is checked against the question's rules (`required`, `validations`). "skip" and
@@ -796,6 +810,7 @@ const chatbot = new window.Chatbot({
 | | `lockInputOnceUserResponded` | `true` | One reply out at a time. `false` lets users send several messages while the bot is working. |
 | | `lockInputOnFormRequest` | `true` | Locks the composer while a bot question (`text_input`, `options`) is unanswered. |
 | | `confirmEndChat` | `true` | Confirm prompt before the header's end-chat control ends the conversation. |
+| | `signals.builtIn` | none | Which built-in `sentix.*` signals the widget applies itself: a list of names (`"sentix.locale"`, `"sentix.auth"`) or `true` for all. Default: signals only reach your listeners. |
 | | `startOnOpen` | `false` | Sends one silent start turn on first open, including a window that starts open. Use with guided mode. |
 | `i18n` | `locale` | browser locale | Sent with each turn so the model answers in that language. |
 | | `strings` | built-in English | Override copy. Known keys: `composerPlaceholder`, `greeting`, `endChatWarning`, `formPendingPlaceholder`, `retryLabel`, `configErrorMessage`, `linkButtonBlocked`, `combineNonImage`, `combineTooLarge`, and for the location card `locationShare`, `locationFinding`, `locationFound`, `locationSend`, `locationRetry`, `locationSkip`, `locationSharedText`, `locationAddressPlaceholder`, `locationDenied`, `locationUnavailable`, `locationTimeout`, `locationUnsupported`, and for the form card `formSubmit`, `formSkip`, `formSubmittedText`, `formWhatsAppOnly`. Unknown keys are ignored. |
@@ -826,7 +841,8 @@ skipped (the server's start node is the greeting); a `greeting` you set is still
 | `TextEvent` | `{ content, source: "user" \| "agent" }` for every text message in either direction |
 | `FormEvent` | A bot question: `stage: "asked"` (when it appears, with its constraints) or `stage: "answered"` (type, query, value) |
 | `ToolEvent`, `ToolResultEvent` | A tool call started or finished |
-| `AuthenticationEvent` | `{ isAuth }` |
+| `LinkEvent` | `{ url, label, newTab, display, preventDefault() }`: the visitor clicked a link the bot shows, before the browser follows it. Call `preventDefault()` to handle the navigation yourself (for example through a single-page app's router). Synchronous; not fired for Ctrl/Cmd/Shift/Alt or non-primary clicks. |
+| `SignalEvent` | `{ name, payload, origin: "server" \| "widget", preventDefault() }`: a notification from the backend (or the widget itself). Replaces the former `AuthenticationEvent`. See "Signals" below. |
 | `RatingEvent` | `{ score, feedback? }` |
 | `ErrorEvent` | The protocol error object |
 
@@ -836,6 +852,56 @@ chatbot.on("TextEvent", (e) => analytics.track("chat_message", e));
 
 The widget's rating stays in the browser as a `RatingEvent`. It does not post to the backend's
 `POST /chat/rating` yet (see section 19).
+
+### Signals: tell the page something that is not a message
+
+A **signal** is a one-way notification from the backend to the host page, with a name and an optional
+JSON payload that your application defines. Use it for anything the page should know but the visitor
+should not read in the chat: the language changed, the session ended, a cart changed. It is never shown
+in the transcript and never reaches the model.
+
+**Sending one**
+
+```ts
+// A guided flow: after the node's messages, before its options.
+run: async () => ({
+  messages: ["Language changed."],
+  signals: [{ name: "sentix.locale", payload: { locale: "hi" } }, { name: "cart.updated", payload: { items: 3 } }],
+}),
+
+// A tool (LLM mode): return `signals` in the output, like the `ui` convention. Only a tool's own
+// structured output can send one, never the model's free text.
+async execute() { return { ok: true, signals: [{ name: "cart.updated", payload: { items: 3 } }] }; },
+```
+
+A name starts with a letter and uses letters, digits and `. _ : -` (64 characters at most). A payload is
+plain JSON, at most 4 KiB and 5 levels deep. A bad signal is dropped and logged, never thrown, and at most
+10 are sent per result. WhatsApp and other channels ignore signals.
+
+**Receiving one**
+
+```js
+widget.on("SignalEvent", ({ name, payload, origin }) => { /* origin: "server" | "widget" */ });
+widget.onSignal("cart.updated", ({ payload }) => badge.set(payload.items)); // returns an unsubscribe
+```
+
+Treat `payload` as untrusted input from your backend and validate it before use. Declare your own names
+in `SignalMap` (declaration merging on `@sentix-ai/types`) to get a typed `payload` from `onSignal`.
+
+**Built-ins.** Names starting with `sentix.` are reserved. The widget applies them itself **only** if you
+list them in `features.signals.builtIn` (default: none; `true` means every built-in this version defines):
+
+| Name | Payload | What the widget does when listed |
+|---|---|---|
+| `sentix.locale` | `{ locale: string }` | Later turns carry the new `i18n.locale`. An invalid locale is ignored. |
+| `sentix.auth` | `{ isAuth: boolean }` | From a server only `false` is acted on: the token is cleared (a server can never sign a user in, only the page holds a token). |
+
+Your listeners run first and can call `preventDefault()` to skip a built-in. The server sends
+`sentix.auth` with `isAuth: false` when `verifyAuth` rejects a token the client presented (expired or
+invalid), so a page can sign the user out or send them to a login page. An anonymous visitor (no token) is
+told nothing. `setAuth()` also fires `sentix.auth` (with `origin: "widget"`), so one listener sees auth
+changes from both sides. Signals are live only: they are not replayed when a stream resumes, so handlers
+should be safe to run twice.
 
 ### Behavior built in
 
@@ -916,6 +982,7 @@ and guided nodes produce them for you.
 | `location_request` | `label`, `hint?`, `required?` | A card with "Share my location" (the browser's geolocation), then "Send location"; a typed-address field if the browser cannot give a position; "Skip" when optional. The answer is `message.location` |
 | `form` | `label`, `hint?`, `fields?` (1 to 30 `text_input` or `options` blocks, each with a unique identifier `key`), `flowId?`, `cta?`, `required?`. At least one of `fields` and `flowId` | One card with every field and a single Submit (disabled until all pass); a form with only a `flowId` is WhatsApp-only. The answers are `message.form` |
 | `link_button` | `label`, `url`, `newTab?`, `display?` (`"button"` or `"text"`) | A button or a text link; only `https:` and same-origin URLs open |
+| `media` | `type` (`"image"` or `"video"`), `url` (`https`, no credentials), `caption?`, `poster?`, `fallback?` | A picture (tap for a larger view), a video file with controls, or an embedded player for a recognised video service (YouTube and Vimeo built in; click to load). Never starts by itself. Not a question |
 | `download_artifact` | `filename`, `mimeType`, `size`, `url` | A download card |
 | `request_original_attachment` | `attachmentId` | Internal: asks the widget to resend an original |
 
@@ -1028,8 +1095,10 @@ bot.on("guidedStep", (g) => flowStats(g));     // guided mode only
 | `create-flow` | A guided-mode `GuidedFlow` |
 
 **Guides** (`guides/`): [`attachment-compressor.md`](guides/attachment-compressor.md),
-[`inboice-crm-integration.md`](guides/inboice-crm-integration.md),
-[`zymm-integration.md`](guides/zymm-integration.md). Worked, task-focused examples.
+[`embedding-the-widget.md`](guides/embedding-the-widget.md) (any kind of app),
+[`multi-tenant-backend.md`](guides/multi-tenant-backend.md),
+[`localising-a-guided-flow.md`](guides/localising-a-guided-flow.md),
+[`images-and-video.md`](guides/images-and-video.md). Worked, task-focused examples.
 
 **Compliance docs** (`docs/`, also shipped in the npm package under `node_modules/sentix-ai/docs/`):
 
@@ -1087,6 +1156,7 @@ Listed so nothing is mistaken for a promise.
 - **Widget theming** beyond the accent color and a handful of strings; Shadow DOM isolation.
 - **Persisting agent identity and state** in a `StorageAdaptor`.
 - **Scanned or image-PDF compression** (needs a rendering library; use `attachmentCompressor`).
-- **Guided mode:** translated built-in texts, any LLM fallback.
+- **Guided mode:** any LLM fallback. (Translation is supported through hooks, not shipped catalogs: see
+  `guides/localising-a-guided-flow.md`.)
 - **Deliberately out of scope:** tenant ids, distributed locks, mandatory Redis, permission scopes
   beyond `requiresAuth`, exactly-once tool execution.

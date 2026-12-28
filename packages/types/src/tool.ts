@@ -7,6 +7,11 @@ import type { ConversationId, TurnId, ToolCallId } from "@sentix-ai/protocol";
  * decides whether to trust authUser or re-verify token itself, since token can go stale
  * mid-turn across multiple calls. Both ride alongside each other; authUser is a snapshot,
  * not a live fact.
+ *
+ * A tool can also notify the host page. Return `signals: [{ name, payload? }]` next to (or
+ * instead of) the usual result and each entry is sent as a `SignalEvent`, exactly like the
+ * `{ ui: <block> }` convention: only a tool's own structured output can produce one, never the
+ * model's free text. Include `signals` in the tool's `outputSchema` if it declares one.
  */
 export interface ToolExecutionContext<TAuthUser = unknown> {
   conversationId: ConversationId;

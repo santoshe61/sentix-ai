@@ -53,9 +53,29 @@ const DEFAULT_STOP_WORDS = [
 ];
 
 /**
- * Normalises free text for comparison: lower-case, Unicode NFKD decomposition, combining marks
- * removed (so "café" equals "cafe"), every character that is not a letter or digit in any
- * script turned into a space, runs of spaces collapsed.
+ * Combining marks that follow a Latin, Greek or Cyrillic letter. In those scripts a mark is an
+ * accent, and dropping it lets a user on a plain keyboard match an accented label. Only a mark
+ * directly after such a letter counts (the lookbehind), so the rule never touches other scripts.
+ */
+const ACCENT_ON_LATIN_GREEK_CYRILLIC = /(?<=[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}])\p{M}+/gu;
+
+/** Zero-width joiner and non-joiner: used inside words in Devanagari, Bengali, Persian and others. */
+const ZERO_WIDTH_JOINERS = /[‌‍]/g;
+
+/**
+ * Normalises free text for comparison, for any script:
+ *  1. lower-case;
+ *  2. Unicode NFKD, which splits an accented Latin letter into base + mark (and maps compatibility
+ *     forms such as full-width letters to plain ones);
+ *  3. remove the marks that are only accents (after a Latin, Greek or Cyrillic letter), so an
+ *     accented word equals its plain-keyboard spelling;
+ *  4. recompose with NFC, so the same word typed as precomposed or decomposed characters is one
+ *     string. Marks in other scripts (vowel signs, the virama, Arabic harakat) are part of the
+ *     word and are **kept**: removing them used to turn a Hindi greeting into a different word
+ *     and made distinct words compare equal;
+ *  5. drop zero-width joiners (they pick a letter form inside a word, never split it);
+ *  6. turn every other character that is not a letter, a mark or a digit into a space, and
+ *     collapse runs of spaces.
  *
  * @param text Raw text from the user or from the flow.
  * @returns The normalised string (possibly empty).
@@ -64,15 +84,21 @@ export function normalizeText(text: string): string {
   return text
     .toLowerCase()
     .normalize("NFKD")
-    .replace(/\p{M}+/gu, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(ACCENT_ON_LATIN_GREEK_CYRILLIC, "")
+    .normalize("NFC")
+    .replace(ZERO_WIDTH_JOINERS, "")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim()
     .replace(/\s+/g, " ");
 }
 
+/** A token written entirely in Latin letters: the only kind the English plural rule applies to. */
+const LATIN_WORD = /^\p{Script=Latin}+$/u;
+
 /**
  * Normalises, splits on spaces, drops stop words and applies a very light plural stripping
- * (a trailing "s" on words longer than three letters, so "bills" matches "bill").
+ * (a trailing "s" on Latin words longer than three letters, so "bills" matches "bill"; words in
+ * other scripts are never stripped, since an "s"-ending rule means nothing there).
  *
  * @param text Raw text.
  * @param stopWords Normalised stop-word set.
@@ -82,7 +108,8 @@ export function tokenize(text: string, stopWords: ReadonlySet<string>): string[]
   const tokens: string[] = [];
   for (const raw of normalizeText(text).split(" ")) {
     if (raw.length === 0 || stopWords.has(raw)) continue;
-    tokens.push(raw.length > 3 && raw.endsWith("s") && !raw.endsWith("ss") ? raw.slice(0, -1) : raw);
+    const isPlural = LATIN_WORD.test(raw) && raw.length > 3 && raw.endsWith("s") && !raw.endsWith("ss");
+    tokens.push(isPlural ? raw.slice(0, -1) : raw);
   }
   return tokens;
 }

@@ -8,6 +8,7 @@ import {
   extractInboundMessages,
   verifyWebhookSignature,
 } from "./whatsapp-channel.js";
+import { WHATSAPP_WORDS } from "./whatsapp-reply.js";
 
 const SECRET = "test-app-secret";
 
@@ -216,6 +217,22 @@ describe("WhatsAppChannelAdapter.send", () => {
     assert.equal(body.interactive.action.sections[0].rows.length, 5);
   });
 
+  it("uses the translated list button (cut to Meta's 24 characters) and the translated numbered-list instruction", async () => {
+    const { fetchImpl, calls } = fakeFetch();
+    const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
+    const words = { ...WHATSAPP_WORDS, listButton: "विकल्प चुनें और आगे बढ़ें अभी", replyWithNumber: "एक नंबर लिखें।" };
+    const options = Array.from({ length: 5 }, (_, i) => ({ label: `Option number ${i}`, value: `v${i}` }));
+    await adapter.send({ conversationId: "c1", turnId: "t1", turnSequence: 0, timestamp: "t", event: { type: "ui", block: { kind: "options", label: "Pick", options } } }, "155", words);
+    const list = JSON.parse(calls[0].init?.body as string);
+    const button: string = list.interactive.action.button;
+    assert.ok(button.length <= 24 && button.endsWith("…"), "cut to Meta's limit: " + button);
+
+    const many = Array.from({ length: 12 }, (_, i) => ({ label: `Item ${i}`, value: `v${i}` }));
+    await adapter.send({ conversationId: "c1", turnId: "t2", turnSequence: 0, timestamp: "t", event: { type: "ui", block: { kind: "options", label: "Pick", options: many } } }, "155", words);
+    const text = JSON.parse(calls[1].init?.body as string);
+    assert.match(text.text.body, /एक नंबर लिखें।$/);
+  });
+
   it("falls back to numbered text when there are more than 10 options", async () => {
     const { fetchImpl, calls } = fakeFetch();
     const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
@@ -422,7 +439,7 @@ describe("WhatsAppChannelAdapter.send", () => {
     assert.equal(body.text.body, "Something went wrong");
   });
 
-  for (const type of ["status", "tool_call", "tool_result", "authentication", "done"] as const) {
+  for (const type of ["status", "tool_call", "tool_result", "signal", "done"] as const) {
     it(`makes no API call for a "${type}" event (no WhatsApp equivalent)`, async () => {
       const { fetchImpl, calls } = fakeFetch();
       const adapter = new WhatsAppChannelAdapter("token", "phone-id", fetchImpl);
@@ -431,7 +448,7 @@ describe("WhatsAppChannelAdapter.send", () => {
         type === "status" ? { ...base, event: { type, label: "x" } } :
         type === "tool_call" ? { ...base, event: { type, toolCallId: "c", name: "n", input: {} } } :
         type === "tool_result" ? { ...base, event: { type, toolCallId: "c", output: {} } } :
-        type === "authentication" ? { ...base, event: { type, isAuth: true } } :
+        type === "signal" ? { ...base, event: { type, name: "sentix.locale", payload: { locale: "hi" } } } :
         { ...base, event: { type, turnId: "t1" } };
       await adapter.send(event as ChatStreamMessage, "155");
       assert.equal(calls.length, 0);

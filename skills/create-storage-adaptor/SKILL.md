@@ -26,8 +26,8 @@ output.
      `packages/storage-adaptor-<name>/`, mirroring the existing `packages/protocol` /
      `packages/types` layout (own `package.json` naming it `@sentix-ai/storage-adaptor-<name>`,
      `tsconfig.json` extending `tsconfig.base.json`, `src/index.ts`).
-   - Scaffolding for a customer's own app (e.g. Zymm's or Inboice CRM's backend, per
-     the design doc → `# Use cases`) → ask for the target path directly; there is no
+   - Scaffolding for a customer's own app (their own backend, per the design doc →
+     `# Use cases`) → ask for the target path directly; there is no
      fixed convention outside this repo, since `StorageAdaptor` is meant to be authored
      wherever `createChatbotServer()` is called.
 3. **Connection details it needs** (connection string / client instance passed in, table or

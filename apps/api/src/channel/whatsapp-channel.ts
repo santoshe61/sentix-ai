@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { ChannelAdapter } from "@sentix-ai/types";
+import type { ChannelAdapter, WhatsAppWords } from "@sentix-ai/types";
 import { MAX_LOCATION_TEXT_LENGTH, isLocationAnswer } from "@sentix-ai/protocol";
 import type {
   AttachmentMetadata,
@@ -12,6 +12,7 @@ import type {
   LinkButtonBlock,
   LocationAnswer,
   LocationRequestBlock,
+  MediaBlock,
   OptionsBlock,
   TextInputBlock,
   UiBlock,
@@ -35,13 +36,26 @@ import { formFallbackText, parseFlowResponse } from "./whatsapp-flow.js";
 
 /** Most characters Meta shows on a Flow's open button; longer is advised against. */
 const FLOW_CTA_MAX = 30;
-/** What the open button says when the form gives no `cta`. */
-const DEFAULT_FLOW_CTA = "Fill in the form";
 
 /** Cuts `text` to `max` characters, ending with an ellipsis when it was cut. Used only where
  *  Meta enforces a cap on text that has no better home (a long question label, a description). */
 function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+/**
+ * Whether a video address names a file Meta can send as a video message (`.mp4` or `.3gp`, the
+ * query string ignored). Anything else (a video service's page) is sent as a link instead.
+ *
+ * @param url A media block's `https` address.
+ * @returns `true` for a path ending in `.mp4`, `.3gp` or `.3gpp`.
+ */
+export function isVideoFile(url: string): boolean {
+  try {
+    return /\.(mp4|3gp|3gpp)$/i.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
 }
 
 /** One already-extracted inbound message — the unit `WhatsAppChannelAdapter.ingest` turns into
@@ -249,6 +263,8 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
       /** The words of the message the visitor quoted (swipe-reply), looked up by the handler from
        *  what it sent. Becomes `message.replyTo`; the visitor-supplied id alone is never sent on. */
       replyToText?: string;
+      /** The sender's language from `WhatsAppConfig.resolveLocale`, already validated. */
+      locale?: string;
     };
     const reply = input.reply ?? {
       content: input.message.text ?? "",
@@ -276,22 +292,23 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
       },
       token: input.token,
       attachments: input.attachment ? [input.attachment] : undefined,
+      ...(input.locale !== undefined ? { locale: input.locale } : {}),
     };
   }
 
   /**
    * Translates one `ChatStreamMessage` into zero or more Graph API `/messages` calls to `to`.
    * Most event types have no WhatsApp equivalent and are silently no-ops here — `status`,
-   * `tool_call`, `tool_result`, and `authentication` are all Web-widget-UI signals with nothing
+   * `tool_call`, `tool_result`, and `signal` are all Web-widget-UI notices with nothing
    * to translate to on a channel with no structured UI surface beyond text/buttons/lists.
    */
-  async send(event: ChatStreamMessage, to: string): Promise<void> {
+  async send(event: ChatStreamMessage, to: string, words: WhatsAppWords = WHATSAPP_WORDS): Promise<void> {
     switch (event.event.type) {
       case "text":
         await this.sendText(to, withHint(event.event.content, event.event.hint));
         return;
       case "ui":
-        await this.sendUiBlock(to, event.event.block);
+        await this.sendUiBlock(to, event.event.block, words);
         return;
       case "error":
         await this.sendText(to, event.event.error.message);
@@ -299,7 +316,7 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
       case "status":
       case "tool_call":
       case "tool_result":
-      case "authentication":
+      case "signal":
       case "done":
         return;
       default:
@@ -329,11 +346,11 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
    * quick-replies/lists within Meta's limits") — never a 1:1 mapping, since WhatsApp has no
    * generic form/attachment-request surface at all.
    */
-  private async sendUiBlock(to: string, block: UiBlock): Promise<void> {
+  private async sendUiBlock(to: string, block: UiBlock, words: WhatsAppWords): Promise<void> {
     switch (block.kind) {
       case "options": {
         const b = block as OptionsBlock;
-        await this.sendOptions(to, b);
+        await this.sendOptions(to, b, words);
         return;
       }
       case "download_artifact": {
@@ -345,16 +362,16 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
         // No native input field: the question goes out as a plain message with a hint about the
         // expected format and how to skip or cancel. The visitor's next message is the answer
         // (the handler remembers the question and marks that reply as an answer).
-        await this.sendText(to, textInputText(block as TextInputBlock));
+        await this.sendText(to, textInputText(block as TextInputBlock, words));
         return;
       case "attachment_request":
         // WhatsApp has no upload card: say what to send, then the next file message is the answer.
-        await this.sendText(to, attachmentRequestText(block as AttachmentRequestBlock));
+        await this.sendText(to, attachmentRequestText(block as AttachmentRequestBlock, words));
         return;
       case "location_request": {
         // Meta draws its own "Send location" button under the message; the visitor's tap opens
         // their location picker and comes back as an inbound `location` message.
-        const body = locationRequestText(block as LocationRequestBlock);
+        const body = locationRequestText(block as LocationRequestBlock, words);
         await this.callSendApi({
           messaging_product: "whatsapp",
           to,
@@ -369,11 +386,14 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
         // reaching this point with no `flowId` means no Flow could be made: ask in plain words.
         const b = block as FormBlock;
         if (b.flowId !== undefined) await this.sendFlow(to, { flowId: b.flowId, label: withHint(b.label, b.hint), cta: b.cta });
-        else await this.sendText(to, formFallbackText(b));
+        else await this.sendText(to, formFallbackText(b, words));
         return;
       }
+      case "media":
+        await this.sendMedia(to, block as MediaBlock);
+        return;
       case "link_button":
-        await this.sendLink(to, block as LinkButtonBlock);
+        await this.sendLink(to, block as LinkButtonBlock, words);
         return;
       default:
         // UnknownUiBlock / any future kind — same "safe fallback, never crash" stance the widget
@@ -394,7 +414,7 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
    * @param flow.screen - Entry screen. Only given for a Flow this server generated (its first screen
    *   is known); left out for a Flow built in Meta's builder, which opens at its own first screen.
    */
-  async sendFlow(to: string, flow: { flowId: string; label: string; cta?: string; screen?: string }): Promise<void> {
+  async sendFlow(to: string, flow: { flowId: string; label: string; cta?: string; screen?: string }, words: WhatsAppWords = WHATSAPP_WORDS): Promise<void> {
     await this.callSendApi({
       messaging_product: "whatsapp",
       to,
@@ -410,7 +430,7 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
             // already says whose answers these are), so a random one is enough.
             flow_token: crypto.randomUUID(),
             flow_id: flow.flowId,
-            flow_cta: clip(flow.cta ?? DEFAULT_FLOW_CTA, FLOW_CTA_MAX),
+            flow_cta: clip(flow.cta ?? words.flowButton, FLOW_CTA_MAX),
             mode: "published",
             flow_action: "navigate",
             ...(flow.screen !== undefined ? { flow_action_payload: { screen: flow.screen } } : {}),
@@ -427,7 +447,7 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
    * cut off silently: when a label does not fit a native control the question goes out as text.
    * The reply to the numbered text is read back by `interpretReply`.
    */
-  private async sendOptions(to: string, block: OptionsBlock): Promise<void> {
+  private async sendOptions(to: string, block: OptionsBlock, words: WhatsAppWords): Promise<void> {
     const presentation = presentOptions(block);
     const body = { text: clip(withHint(block.label, block.hint), BODY_MAX) };
 
@@ -454,7 +474,7 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
           type: "list",
           body,
           action: {
-            button: WHATSAPP_WORDS.listButton,
+            button: clip(words.listButton, ROW_TITLE_MAX),
             sections: [
               {
                 title: clip(block.label, ROW_TITLE_MAX),
@@ -472,7 +492,39 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
       return;
     }
 
-    await this.sendText(to, numberedOptionsText(block));
+    await this.sendText(to, numberedOptionsText(block, words));
+  }
+
+  /**
+   * Sends a `media` block: a picture as an image message, a video file as a video message, any
+   * other video address (a page of a video service) as a text message with the link, which
+   * WhatsApp previews itself. The caption rides along (cut to the body limit).
+   *
+   * Meta fetches the file from the address itself; this server never does. If Meta refuses the
+   * message (an unreachable address, a type or size it does not take) the visitor still gets the
+   * words and the link as a text message, so a bad file never costs them the content. A block's
+   * own `fallback` text, when it has one, is what that text message says.
+   *
+   * @param to - The recipient's phone number.
+   * @param block - The media block.
+   */
+  private async sendMedia(to: string, block: MediaBlock): Promise<void> {
+    const caption = block.caption ? clip(block.caption, BODY_MAX) : undefined;
+    const asText = (): string => block.fallback ?? [block.caption, block.url].filter((part) => part).join("\n");
+    // A video address that is not a file Meta can take (a service's page) goes out as a link.
+    if (block.type === "video" && !isVideoFile(block.url)) {
+      await this.sendText(to, asText());
+      return;
+    }
+    const kind = block.type === "image" ? "image" : "video";
+    try {
+      await this.callSendApi(
+        { messaging_product: "whatsapp", to, type: kind, [kind]: { link: block.url, ...(caption ? { caption } : {}) } },
+        caption ?? block.url,
+      );
+    } catch {
+      await this.sendText(to, asText());
+    }
   }
 
   /**
@@ -481,9 +533,9 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
    * body with a generic "Open link" button. Anything that is not an https URL goes out as plain
    * "label: url" text instead, which is better than silently dropping the link.
    */
-  private async sendLink(to: string, block: LinkButtonBlock): Promise<void> {
+  private async sendLink(to: string, block: LinkButtonBlock, words: WhatsAppWords): Promise<void> {
     if (!/^https:\/\//i.test(block.url)) {
-      await this.sendText(to, `${block.label}${WHATSAPP_WORDS.linkFallbackJoin}${block.url}`);
+      await this.sendText(to, `${block.label}${words.linkFallbackJoin}${block.url}`);
       return;
     }
     await this.callSendApi({

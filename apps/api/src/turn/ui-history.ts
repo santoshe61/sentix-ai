@@ -77,6 +77,11 @@ export function describeUiBlockForHistory(block: UiBlock): string | undefined {
       description = `Offered the visitor a file to download${file.filename ? `: ${file.filename}` : ""}`;
       break;
     }
+    case "media": {
+      const media = block as { type?: string; caption?: string };
+      description = `Showed the visitor ${media.type === "video" ? "a video" : "a picture"}${media.caption ? `: "${media.caption}"` : ""}`;
+      break;
+    }
     case "link_button": {
       const link = block as { label?: string };
       description = `Showed the visitor a link button: "${link.label ?? ""}"`;

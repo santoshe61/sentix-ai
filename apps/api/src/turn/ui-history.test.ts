@@ -54,4 +54,9 @@ describe("describeUiBlockForHistory: hint", () => {
     assert.match(withHint, /note shown under it: "Six digits"/);
     assert.ok(!/note shown/.test(describeUiBlockForHistory({ kind: "text_input", label: "Pincode" }) ?? ""));
   });
+
+  it("describes a picture and a video for the model, with their captions", () => {
+    assert.equal(describeUiBlockForHistory({ kind: "media", type: "image", url: "https://e.com/a.jpg", caption: "Front" } as never), '[Showed the visitor a picture: "Front"]');
+    assert.equal(describeUiBlockForHistory({ kind: "media", type: "video", url: "https://e.com/a.mp4" } as never), "[Showed the visitor a video]");
+  });
 });

@@ -113,6 +113,11 @@ Fill every placeholder with the real constraints gathered above — a channel ad
 doesn't verify webhook signatures (when the channel supports them) or that silently drops
 unsupported content instead of downgrading it is not acceptable output from this skill.
 
+## Media blocks
+
+Decide what the channel does with a `media` block (a picture or video): show it if it can, otherwise send the block's `fallback` text
+(or its caption and `url`) so the visitor still gets the content. Do not drop it silently. See `guides/images-and-video.md`.
+
 ## After generating
 
 Follow `CLAUDE.md` → `## Every code change`: changelog entry, README update (new channels are

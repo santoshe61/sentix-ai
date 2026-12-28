@@ -1,5 +1,40 @@
 import type { ChatError, FormAnswer, LocationAnswer, Validations } from "@sentix-ai/protocol";
 
+/**
+ * Payloads of the signals this library defines (`sentix.*`) plus, through declaration merging,
+ * your own. To type a signal of your application, augment this interface:
+ *
+ * ```ts
+ * declare module "@sentix-ai/types" {
+ *   interface SignalMap { "cart.updated": { items: number } }
+ * }
+ * ```
+ *
+ * `widget.onSignal("cart.updated", (signal) => ...)` then types `signal.payload` as `{ items: number }`.
+ * A plain `widget.on("SignalEvent", ...)` listener sees every signal, so its `payload` is a union
+ * you narrow yourself (or validate: it is untrusted input). A name that is not in the map is still
+ * delivered, typed `unknown`.
+ */
+export interface SignalMap {
+  /** The conversation language changed. `locale` is a short BCP-47-style tag. */
+  "sentix.locale": { locale: string };
+  /** The authentication state changed. From a server it only ever means signed out (`isAuth: false`). */
+  "sentix.auth": { isAuth: boolean };
+}
+
+/** One notification, with `payload` typed by `name` for every name in `SignalMap`. */
+export type SignalEventPayload = {
+  [K in keyof SignalMap]: { name: K; payload: SignalMap[K]; origin: "server" | "widget"; preventDefault(): void; readonly defaultPrevented: boolean };
+}[keyof SignalMap] | {
+  /** Any other name: yours. */
+  name: string;
+  payload: unknown;
+  origin: "server" | "widget";
+  /** Skips the built-in handling (if the name is a listed built-in). */
+  preventDefault(): void;
+  readonly defaultPrevented: boolean;
+};
+
 /** Which kind of question a `ui` block represents, collapsed from the wire-level block shape —
  *  see `FormEvent`'s doc comment for the exact collapsing rules. Shared between `FormEvent`'s
  *  `"asked"` and `"answered"` stages so both always agree on what kind of question this was. */
@@ -103,9 +138,57 @@ export interface WidgetEventMap {
          *  data: handle it as such. */
         form?: FormAnswer;
       };
+  /**
+   * Fires when the visitor clicks a link the bot shows (a `link_button` block, as a button or as
+   * a text link), **before** the browser follows it. Lets a host page handle the navigation itself:
+   * a single-page app can route to the path through its own router instead of a full page load
+   * that would destroy the running widget. Call `preventDefault()` to stop the widget from
+   * following the link; otherwise nothing changes.
+   *
+   * The listener runs **synchronously** (not awaited): a browser follows a link in the same tick,
+   * so it cannot wait. A listener that throws is logged and the link is followed as normal.
+   *
+   * Not fired when the visitor already asked the browser for something else (a click with
+   * Ctrl, Cmd, Shift or Alt held, or a non-primary button, for example "open in new tab"): the
+   * browser's own handling is respected. `url` has already passed the widget's safety check
+   * (an `https:` URL or a same-origin path); a link the widget refuses is never rendered as a
+   * link and fires nothing.
+   */
+  LinkEvent: {
+    /** The safe URL the link points to: absolute `https:` or a same-origin path such as `/login`. */
+    url: string;
+    /** The visible text of the link. */
+    label: string;
+    /** Whether the link was set to open in a new tab (`link_button.newTab`, default `true`). */
+    newTab: boolean;
+    /** How it is drawn: a filled button or an inline text link. */
+    display: "button" | "text";
+    /** Stops the widget from following the link. The host then handles the navigation. */
+    preventDefault(): void;
+    /** `true` once any listener has called `preventDefault()`. */
+    readonly defaultPrevented: boolean;
+  };
   ToolEvent: { toolCallId: string; name: string };
   ToolResultEvent: { toolCallId: string; output: unknown };
-  AuthenticationEvent: { isAuth: boolean };
+  /**
+   * One generic notification channel between the backend (or the widget itself) and the host page.
+   * It replaces the former `AuthenticationEvent`: an authentication change is now the built-in
+   * signal `sentix.auth`.
+   *
+   * - `origin: "server"`: the backend sent it (a flow's `ActionResult.signals`, a tool's `signals`,
+   *   or the server noticing that the token it was sent is no longer valid).
+   * - `origin: "widget"`: the widget raised it itself (for example `setAuth()` fires
+   *   `sentix.auth`), so a host listens in one place for changes from either side.
+   *
+   * Names starting with `sentix.` are built-ins; any other name belongs to your application. The
+   * widget applies a built-in itself **only** if you list its name in `features.signals.builtIn`,
+   * and only after the listeners ran: call `preventDefault()` to skip the built-in. Listeners run
+   * synchronously and a listener that throws is logged and skipped.
+   *
+   * Treat `payload` as untrusted input from your own backend: validate it before using it.
+   * Add your own names to `SignalMap` and listen with `widget.onSignal(name, ...)` to get a typed `payload`.
+   */
+  SignalEvent: SignalEventPayload;
   RatingEvent: { score: 1 | 2 | 3 | 4 | 5; feedback?: string };
   ErrorEvent: ChatError;
 }

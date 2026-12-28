@@ -5,6 +5,7 @@ import type { ChatbotWidgetImpl } from "../widget.js";
 import { useWidgetState } from "./use-widget-state.js";
 import { Launcher } from "./Launcher.js";
 import { Window } from "./Window.js";
+import { MediaConfigContext } from "./MediaCard.js";
 
 export interface AppProps {
   widget: ChatbotWidgetImpl;
@@ -30,6 +31,7 @@ export function App({ widget, store, config }: AppProps) {
   const positionClass = state.mode === "floating" ? (config.appearance.position === "bottom-left" ? "sentix-pos-left" : "sentix-pos-right") : "";
 
   const windowNode = (
+    <MediaConfigContext.Provider value={config.media}>
     <Window
       widget={widget}
       state={state}
@@ -44,6 +46,7 @@ export function App({ widget, store, config }: AppProps) {
       attachments={config.features?.attachments}
       strings={config.i18n?.strings}
     />
+    </MediaConfigContext.Provider>
   );
 
   if (state.fullscreen) {

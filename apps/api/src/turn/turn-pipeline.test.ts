@@ -312,14 +312,14 @@ describe("runTurnPipeline — attachment security", () => {
 });
 
 /**
- * Covers the function-form `systemPrompt`/`model` resolution added to close two of the gaps in
- * `guides/zymm-integration.md` — both resolved once, right after `verifyAuth`, so they can react
+ * Covers the function-form `systemPrompt`/`model` resolution (per-tenant prompt and model),
+ * both resolved once, right after `verifyAuth`, so they can react
  * to the turn's verified `authUser` (see `TurnResolutionContext`'s own doc comment for why).
  */
 describe("runTurnPipeline — function-form systemPrompt and ai.model", () => {
   it("resolves both once per turn, passing the same verified authUser to each", async () => {
     const capturedContexts: unknown[] = [];
-    const authUser = { gymId: "gym-42", role: "GYM_OWNER" };
+    const authUser = { tenantId: "tenant-42", role: "OWNER" };
     const model = mockGenerationModel("hello");
 
     const deps = fakeDeps({
@@ -330,7 +330,7 @@ describe("runTurnPipeline — function-form systemPrompt and ai.model", () => {
       verifyAuth: async () => authUser,
       systemPrompt: (context) => {
         capturedContexts.push({ via: "systemPrompt", ...context });
-        return `You are Ask Zymmi for ${(context.authUser as typeof authUser).gymId}`;
+        return `You are the assistant for ${(context.authUser as typeof authUser).tenantId}`;
       },
       model: (context) => {
         capturedContexts.push({ via: "model", ...context });
@@ -371,7 +371,7 @@ describe("runTurnPipeline — function-form systemPrompt and ai.model", () => {
 
 /**
  * Covers the `llmCall` server event — the authorable usage-tracking hook
- * `guides/zymm-integration.md`'s "Mismatch 3" needed. Real token counts, not estimates: both
+ * per-tenant usage billing needs. Real token counts, not estimates: both
  * tests assert the exact numbers the mock model's `finish`/`doGenerate` usage chunks report.
  */
 describe("runTurnPipeline — llmCall server event", () => {
@@ -1312,6 +1312,41 @@ describe("runTurnPipeline — the model remembers what it asked (B5)", () => {
       ...overrides,
     });
   }
+
+  it("a tool's `signals` become signal events (invalid ones dropped), and nothing else changes", async () => {
+    const signalTool: ToolDefinition<typeof inputSchema> = {
+      name: "askPincode",
+      description: "Pretends to change the language.",
+      inputSchema,
+      async execute() {
+        return { done: true, signals: [{ name: "sentix.locale", payload: { locale: "hi" } }, { name: "not valid!" }] };
+      },
+    };
+    const deps = depsFor({ tools: [signalTool] });
+    const sent: ChatStreamMessage[] = [];
+    const original = console.warn;
+    console.warn = () => {};
+    try {
+      await runTurnPipeline(deps, fakeRequest({ turnId: "turn-sig" }), (m) => sent.push(m), new AbortController().signal);
+    } finally {
+      console.warn = original;
+    }
+    const signals = sent.map((m) => m.event).filter((e) => e.type === "signal");
+    assert.deepEqual(signals, [{ type: "signal", name: "sentix.locale", payload: { locale: "hi" } }]);
+  });
+
+  it("tells the page it is signed out when verifyAuth rejects a presented token; quiet for anonymous and valid", async () => {
+    const run = async (token: unknown, user: unknown) => {
+      const deps = depsFor({ tools: [], verifyAuth: async () => user });
+      const sent: ChatStreamMessage[] = [];
+      await runTurnPipeline(deps, fakeRequest({ turnId: `turn-${Math.random()}`, ...(token === undefined ? {} : { token }) }), (m) => sent.push(m), new AbortController().signal);
+      return sent.map((m) => m.event).filter((e) => e.type === "signal");
+    };
+    assert.deepEqual(await run("expired", null), [{ type: "signal", name: "sentix.auth", payload: { isAuth: false } }]);
+    assert.deepEqual(await run(undefined, null), []);
+    assert.deepEqual(await run("", null), []);
+    assert.deepEqual(await run("good", { id: "u1" }), []);
+  });
 
   it("client-held mode: the ui event carries a signed note, and the next turn's history contains the question", async () => {
     const deps = depsFor({});

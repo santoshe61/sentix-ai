@@ -260,6 +260,19 @@ export const WIDGET_STYLES = `
 .sentix-link-button { display: inline-block; max-width: 76%; padding: 9px 16px; border-radius: 10px; color: white; font-size: 12.5px; font-weight: 600; text-align: center; text-decoration: none; }
 .sentix-link-button:hover { filter: brightness(1.05); }
 .sentix-link-button:active { filter: brightness(0.95); }
+/* media block: a picture or video with an optional caption. */
+.sentix-media { margin: 0; display: flex; flex-direction: column; gap: 4px; max-width: min(300px, 100%); }
+.sentix-media-open, .sentix-media-poster { display: block; position: relative; padding: 0; border: 0; background: transparent; cursor: pointer; border-radius: 10px; overflow: hidden; }
+.sentix-media-img, .sentix-media-video, .sentix-media-frame { display: block; width: 100%; height: auto; max-height: 260px; object-fit: cover; border-radius: 10px; background: var(--sentix-surface-muted); }
+.sentix-media-frame { height: 170px; border: 0; }
+.sentix-media-poster-blank { display: block; width: 100%; height: 150px; background: var(--sentix-surface-muted); }
+.sentix-media-play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+.sentix-media-caption { font-size: 12px; color: var(--sentix-text-muted); }
+.sentix-media-fallback { display: flex; flex-direction: column; gap: 4px; }
+.sentix-lightbox { position: fixed; inset: 0; z-index: 2147483647; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.8); padding: 16px; }
+.sentix-lightbox-img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; }
+.sentix-lightbox-close { position: absolute; top: 12px; right: 12px; padding: 8px; border: 0; border-radius: 50%; background: rgba(255,255,255,.18); cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .sentix-media-poster, .sentix-media-open { transition: none; } }
 /* Retryable error bubble: the "try again" button sits under the message. */
 .sentix-retry { display: block; margin-top: 8px; padding: 5px 12px; border: 1.5px solid; border-radius: 8px; background: transparent; font-size: 12px; font-weight: 600; }
 .sentix-retry:hover { background: var(--sentix-surface); }

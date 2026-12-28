@@ -197,15 +197,20 @@ here scaffolds code for you to run.
 - `guides/attachment-compressor.md` — wiring a customer's own compression library into
   `features.attachments.attachmentCompressor` (the widget's zero-third-party-dependency default
   stays in place otherwise).
-- `guides/inboice-crm-integration.md` — feasibility + implementation plan for embedding the
-  widget into Inboice CRM's self-service portal (raise a ticket / register a warranty), grounded
-  in a read-only survey of that repo. No changes applied there yet — sample code + a checklist
-  for whoever implements it.
-- `guides/zymm-integration.md` — feasibility + implementation plan for replacing Zymm's existing
-  "Ask Zymmi" feature with a deployment of this framework. One real architectural mismatch remains
-  (Vercel AI SDK vs. LangChain, Zymm's entire model stack); per-gym model selection and
-  usage-billing hooks are now native framework support (`ai.model` as a function, `on("llmCall")`
-  — see `changelog/2026-09-02-v12.md`), not workarounds. No changes applied there yet.
+- `guides/embedding-the-widget.md` — putting the widget into any kind of app: plain HTML and
+  server-rendered pages, CMS themes, single-page apps (React, Vue, Angular, ...) and micro-frontends;
+  loading the script, lifecycle, authentication, routing bot links through your own router,
+  events, CSP/CORS, and hosting the backend for Node and non-Node stacks.
+- `guides/multi-tenant-backend.md` — one deployment serving many tenants: per-tenant model and
+  credentials (`ai.model` as a function), tenant-scoped read and write tools, and usage
+  metering and billing with `on("llmCall")`.
+- `guides/images-and-video.md` — pictures and video in a flow or tool: the rules, the web widget
+  (lightbox, click-to-load players, your own video services, `allowedHosts`), WhatsApp delivery and
+  `renderMedia`, CSP.
+- `guides/localising-a-guided-flow.md` — a guided flow in any language: per-turn flow text, a
+  per-turn `strings` resolver, matching in any script (greetings, commands, phrases), telling the page
+  the language changed, and translating WhatsApp's own words. No catalogs are shipped; these are the
+  hooks to plug yours in.
 
 ## Skills
 
@@ -271,12 +276,12 @@ apiKey })(modelName)` — every first-party AI SDK provider package follows that
 Missing or unrecognized env vars fall back to the mock model with a `console.warn`, never a
 crash.
 
-`dev-server.ts` also wires in a Zymm example tool registry (`getDuesStatus`, `checkInMember`,
-`bookTrialVisit`, `updateLeadStage`, plus four read-only reporting tools) backed by in-memory
-fixture data — `dev-zymm-fixtures.ts`/`dev-zymm-tools.ts`, following `guides/zymm-integration.md`'s
-own worked example. Authenticate as a fake gym owner from the browser console —
-`window.__chatbot.setAuth({ gymId: "gym-1" })` (or `"gym-2"`) — then ask something like "what's
-my dues recovery queue." The zero-setup mock model only echoes; a real provider (above) is
+`dev-server.ts` also wires in an example multi-tenant tool registry (`getBalanceStatus`,
+`recordVisit`, `bookDemo`, `updateLeadStage`, plus four read-only reporting tools) backed by
+in-memory fixture data — `dev-example-fixtures.ts`/`dev-example-tools.ts`, the shape described in
+`guides/multi-tenant-backend.md`. Authenticate as a fake tenant from the browser console —
+`window.__chatbot.setAuth({ tenantId: "tenant-1" })` (or `"tenant-2"`) — then ask something like
+"which customers owe money." The zero-setup mock model only echoes; a real provider (above) is
 needed to actually exercise tool-calling.
 
 `npm run build` in `apps/ui` produces `dist/chatbot.js`, a single self-contained IIFE bundle —
@@ -600,9 +605,18 @@ the menu; on the first message or at the start node that is the welcome and menu
 reshows the options the visitor was on, so a stray "hi" never loses their place. A menu entry that
 claims the word (a `phrases: ["hello"]`) still wins, a sentence with real content ("hello, I lost
 my parcel") is not a greeting, and an answer to an `ask` question is never greeted. Change the
-reply with `strings.greeting` (default `"{greeting}!"`). Replace the matcher with
+reply with `strings.greeting` (default `"{greeting}!"`). The built-in greetings are English plus a few
+romanised and native-script ones (Hindi "नमस्ते", Punjabi "ਸਤ ਸ੍ਰੀ ਅਕਾਲ", Arabic "السلام عليكم"); add your own,
+in any language, with `greetings: [{ pattern: /^bonjour$/, canonical: "Bonjour" }]` (a pattern is tested
+against the whole normalised message). Matching works in any script: accents are folded only on Latin,
+Greek and Cyrillic letters, and vowel signs in Indic and similar scripts are kept, so Hindi, Punjabi,
+Bengali, Tamil, Arabic and others are matched as written. Replace the matcher with
 `matchIntent(text, candidates, ctx)` (for example to call your own service); an error from it counts
 as "no match". Every text the engine writes itself can be changed through `strings`.
+A flow action can also notify the host page with `signals: [{ name, payload }]` (a one-way
+notification that never appears in the chat; built-in `sentix.*` names such as `sentix.locale` can
+be applied by the widget when you list them in `features.signals.builtIn`). See "Signals" in
+`FEATURES.md`.
 
 **Several server processes.** All conversation state, the one-turn-at-a-time lock and the turn
 counters live in the `Store`. The default `Store` is a local sqlite file, so run several processes
@@ -708,6 +722,7 @@ and `whatsapp-reply.ts`):
 | `location_request` | Meta's location request message (the label, and a built-in "Send location" button). The visitor's location message is the answer; a typed address is an ordinary message. |
 | `form` | A WhatsApp Flow (Meta's native in-app form): a message with the label and one button that opens it; the submitted form is the answer. See **Forms as WhatsApp Flows** below. |
 | `link_button` | A URL button for an `https` link; plain "label: url" text otherwise. |
+| `media` | A picture as an image message and a video file (`.mp4`, `.3gp`) as a video message, with the caption; a video service's page as a text link. If Meta refuses the file, the caption and link are sent as text. Override with `whatsapp.renderMedia`. |
 | `download_artifact` | A document or image message. |
 
 **Answering.** A tap on a button or row is always an answer. After a question, the visitor's next
@@ -906,7 +921,7 @@ server.on("turnDone", (summary) => {
   // error?, usage: { inputTokens, outputTokens, totalTokens }, llmCallCount, toolCallCount }
 });
 
-// Real token usage per LLM call — the authorable hook for usage-based billing (per-gym, per-tenant,
+// Real token usage per LLM call — the authorable hook for usage-based billing (per-tenant,
 // whatever your own deployment needs), fired for both the main generation call and, if content
 // moderation is on, each classification call.
 server.on("llmCall", (call) => yourBilling.record(call));

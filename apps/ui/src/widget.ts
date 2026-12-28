@@ -4,6 +4,7 @@ import type {
   ChatbotWidget,
   FormAnswerType,
   FormFieldConstraints,
+  SignalMap,
   WidgetEventMap,
   WidgetEventName,
 } from "@sentix-ai/types";
@@ -24,7 +25,18 @@ import type {
   TranscriptEntry,
   UiBlock,
 } from "@sentix-ai/protocol";
-import { GUIDED_START_VALUE, effectiveTextValidations, isFormAnswer, isLocationAnswer, validateAnswer } from "@sentix-ai/protocol";
+import {
+  BUILTIN_SIGNAL_NAMES,
+  GUIDED_START_VALUE,
+  SIGNAL_AUTH,
+  SIGNAL_LOCALE,
+  effectiveTextValidations,
+  isFormAnswer,
+  isLocaleTag,
+  isLocationAnswer,
+  signalProblem,
+  validateAnswer,
+} from "@sentix-ai/protocol";
 import { DEFAULT_CONFIG, mergeConfig } from "./config.js";
 import { generateId } from "./id.js";
 import { pickGreeting } from "./greeting.js";
@@ -473,7 +485,89 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     this.authToken = token;
     const isAuth = token !== null && token !== undefined;
     this.store.setState({ isAuth });
-    this.eventBus.emit("AuthenticationEvent", { isAuth });
+    // The same notification channel as a server signal, so a host listens in one place for an
+    // authentication change from either side. Nothing is applied for origin "widget".
+    this.dispatchSignal(SIGNAL_AUTH, { isAuth }, "widget");
+  }
+
+  /**
+   * Subscribes to one signal by name, with its payload typed by `SignalMap`. Sugar over
+   * `on("SignalEvent", ...)`: the listener runs only for `name` and receives the whole event
+   * (including `preventDefault()` and `origin`).
+   *
+   * @param name The signal name, for example "sentix.locale" or one of your own.
+   * @param listener Called for each signal with that name.
+   * @returns A function that removes the subscription.
+   */
+  onSignal<K extends keyof SignalMap>(name: K, listener: (signal: Extract<WidgetEventMap["SignalEvent"], { name: K }>) => void): () => void;
+  onSignal(name: string, listener: (signal: WidgetEventMap["SignalEvent"]) => void): () => void;
+  onSignal(name: string, listener: (signal: never) => void): () => void {
+    const wrapped = (signal: WidgetEventMap["SignalEvent"]): void => {
+      if (signal.name === name) (listener as (signal: WidgetEventMap["SignalEvent"]) => void)(signal);
+    };
+    this.eventBus.on("SignalEvent", wrapped);
+    return () => this.eventBus.off("SignalEvent", wrapped);
+  }
+
+  /**
+   * Delivers one signal to the host's listeners, then, for a signal from the server only, applies
+   * the built-in behaviour if the host opted in (features.signals.builtIn) and no listener called
+   * preventDefault(). Listeners run synchronously and in isolation (one that throws is logged
+   * and skipped).
+   *
+   * @param name The signal name.
+   * @param payload The signal payload (untrusted: it came from the network).
+   * @param origin "server" for a stream event, "widget" for one the widget raised itself.
+   */
+  private dispatchSignal(name: string, payload: unknown, origin: "server" | "widget"): void {
+    let prevented = false;
+    const event = {
+      name,
+      payload,
+      origin,
+      preventDefault: () => {
+        prevented = true;
+      },
+      get defaultPrevented() {
+        return prevented;
+      },
+    } as WidgetEventMap["SignalEvent"];
+    this.eventBus.emitIsolated("SignalEvent", event);
+    if (prevented || origin !== "server") return;
+    if (!this.isBuiltInSignalEnabled(name)) return;
+    this.applyBuiltInSignal(name, payload);
+  }
+
+  /** Whether the host listed this built-in name (or passed true) in features.signals.builtIn. */
+  private isBuiltInSignalEnabled(name: string): boolean {
+    const builtIn = this.config.features?.signals?.builtIn;
+    if (builtIn === true) return (BUILTIN_SIGNAL_NAMES as readonly string[]).includes(name);
+    return Array.isArray(builtIn) && builtIn.includes(name);
+  }
+
+  /**
+   * Applies a built-in signal that the host opted into. The payload is validated first: an
+   * invalid one is ignored with a console warning, never applied.
+   *
+   * - sentix.locale: later turns carry the new locale.
+   * - sentix.auth: a server can only sign the user out. The token is cleared. A server can never
+   *   sign a user in, because only the host page holds a token.
+   */
+  private applyBuiltInSignal(name: string, payload: unknown): void {
+    const data = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
+    if (name === SIGNAL_LOCALE) {
+      if (!isLocaleTag(data.locale)) {
+        console.warn("[chatbot] ignored a sentix.locale signal without a valid locale");
+        return;
+      }
+      this.config = mergeConfig(this.config, { i18n: { locale: data.locale } });
+      return;
+    }
+    if (name === SIGNAL_AUTH) {
+      if (data.isAuth !== false) return;
+      this.authToken = null;
+      this.store.setState({ isAuth: false });
+    }
   }
 
   setAgentIdentity(identity: { name: string; avatar?: string; type: "bot" | "human" }): void {
@@ -1016,9 +1110,14 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
         this.eventBus.emit("ToolResultEvent", { toolCallId: event.toolCallId, output: event.output });
         break;
       }
-      case "authentication": {
-        this.store.setState({ isAuth: event.isAuth });
-        this.eventBus.emit("AuthenticationEvent", { isAuth: event.isAuth });
+      case "signal": {
+        // A malformed signal is dropped (same limits the server enforces), never delivered.
+        const problem = signalProblem(event.name, event.payload);
+        if (problem !== null) {
+          console.warn(`[chatbot] ignored a malformed signal: ${problem}`);
+          break;
+        }
+        this.dispatchSignal(event.name, event.payload, "server");
         break;
       }
       case "error": {
@@ -1121,6 +1220,31 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     if (this.store.getState().ratingSubmitted) return;
     this.store.setState({ ratingSubmitted: true });
     this.eventBus.emit("RatingEvent", { score, feedback });
+  }
+
+  /**
+   * Called by a link the bot shows when the visitor clicks it, before the browser follows it.
+   * Fires `LinkEvent` synchronously so a host listener can take over the navigation.
+   *
+   * @param link The link's already-safe URL and how it is drawn.
+   * @returns `true` when a listener called `preventDefault()` (the caller must then stop the
+   *   browser's own navigation), `false` otherwise. Never throws: a broken listener must not
+   *   take a working link away from the visitor, so it is logged and the link is followed.
+   */
+  handleLinkClick(link: { url: string; label: string; newTab: boolean; display: "button" | "text" }): boolean {
+    let prevented = false;
+    const event: WidgetEventMap["LinkEvent"] = {
+      ...link,
+      preventDefault: () => {
+        prevented = true;
+      },
+      get defaultPrevented() {
+        return prevented;
+      },
+    };
+    // Isolated: a listener that throws is logged and skipped, and the others still run.
+    this.eventBus.emitIsolated("LinkEvent", event);
+    return prevented;
   }
 
   // ---------------------------------------------------------------------------------------

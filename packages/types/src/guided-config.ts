@@ -43,6 +43,38 @@ export interface GuidedStrings {
   confirmQuestion: string;
 }
 
+/**
+ * One extra greeting the guided engine should recognise on top of its built-in ones (see
+ * `GuidedServerConfig.greetings`). Use it for greetings in your users' languages.
+ */
+export interface GreetingRule {
+  /**
+   * Tested against the **whole message after normalisation** (lower-cased, accents on Latin,
+   * Greek and Cyrillic letters removed, punctuation turned into single spaces; see
+   * `normalizeText`), so anchor it with `^` and `$`, and it may match several words
+   * (for example `/^sat sri akal$/`). A pattern with the `g` or `y` flag is rejected, because
+   * those make `RegExp.test` stateful.
+   */
+  pattern: RegExp;
+  /** What `GuidedStrings.greeting`'s `{greeting}` is replaced with when this rule matches. */
+  canonical: string;
+}
+
+/**
+ * Resolves the engine's own texts for one turn, so they can follow the user's language (or any
+ * other per-user choice). Called once at the start of every turn with who is asking; the result is
+ * merged over the defaults (a missing or empty key keeps the default). It may be async. If it
+ * throws, the turn goes on with the defaults and the error is logged: a failing resolver never
+ * fails a turn.
+ */
+export type GuidedStringsResolver<TAuthUser = unknown> = (context: {
+  /** BCP-47 tag the client sent (the web widget always sends one; WhatsApp sends one only if the host resolves it). */
+  locale?: string;
+  /** The verified user, or undefined for an anonymous visitor. */
+  authUser?: TAuthUser;
+  conversationId: string;
+}) => Partial<GuidedStrings> | Promise<Partial<GuidedStrings>>;
+
 export interface GuidedServerConfig<TAuthUser = unknown> {
   flow: GuidedFlow<TAuthUser>;
   /** Anonymous visitors are allowed: a `null` result means "no user", never an error. */
@@ -53,7 +85,27 @@ export interface GuidedServerConfig<TAuthUser = unknown> {
   gateway?: Pick<GatewayConfig, "rateLimits" | "maxAttachmentRequestBytes">;
   /** Replaces the built-in keyword matcher. */
   matchIntent?: IntentMatcher;
-  strings?: Partial<GuidedStrings>;
+  /**
+   * Texts the engine writes itself. A plain object overrides them for everyone; a function
+   * (`GuidedStringsResolver`) is called every turn, so the texts can follow the user's language.
+   * Anything the engine says before it knows who is asking (a request that fails validation, an
+   * unexpected server error) uses the defaults or the plain-object form.
+   */
+  strings?: Partial<GuidedStrings> | GuidedStringsResolver<TAuthUser>;
+  /**
+   * Extra greetings recognised before the built-in ones (English plus a few romanised and
+   * native-script words). Consulted only when no menu entry claimed the text, so a flow that
+   * routes "hello" itself keeps working.
+   */
+  greetings?: GreetingRule[];
+  /**
+   * Extra typed phrases that mean "go back to the start", on top of the built-in English ones
+   * (`menu`, `main menu`, `start over`, `startover`, `restart`, `back`, `home`). Words from several
+   * languages can sit in one list. Each phrase is compared to the user's message after it is
+   * normalised (lower-cased, accents folded on Latin, Greek and Cyrillic letters, punctuation
+   * ignored), so write it the natural way. They also work as a way out of a question.
+   */
+  commands?: string[];
   /** Idle expiry of conversation state, refreshed on every turn. Default 1800. */
   conversationTtlSeconds?: number;
   /**

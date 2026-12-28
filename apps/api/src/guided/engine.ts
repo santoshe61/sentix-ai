@@ -20,10 +20,13 @@ import type {
   GuidedContext,
   GuidedFile,
   GuidedFlow,
+  Localizable,
   GuidedNode,
   GuidedOption,
   GuidedStepEventPayload,
+  GreetingRule,
   GuidedStrings,
+  GuidedStringsResolver,
   IntentCandidate,
   IntentMatcher,
   LocateNode,
@@ -36,6 +39,10 @@ import { authzError, internalError } from "../errors/chat-error.js";
 import { deriveUserBindingKey } from "../auth/user-binding.js";
 import { normalizeText } from "./matcher.js";
 import { detectGreeting } from "./greetings.js";
+import { toSignalEvents } from "../signals.js";
+import { MAX_MEDIA_PER_RESULT, isUiBlock, type MediaBlock } from "@sentix-ai/protocol";
+import type { GuidedMedia } from "@sentix-ai/types";
+import { mergeGuidedStrings } from "./strings.js";
 
 /**
  * The guided-mode conversation engine: given one user turn and the conversation's saved state,
@@ -118,6 +125,12 @@ export interface GuidedEngineOptions<TAuthUser> {
   flow: GuidedFlow<TAuthUser>;
   store: Store;
   strings: GuidedStrings;
+  /** Per-turn texts (see `GuidedServerConfig.strings`); merged over `strings` at the start of each turn. */
+  stringsResolver?: GuidedStringsResolver<TAuthUser>;
+  /** Extra greetings to recognise (see `GuidedServerConfig.greetings`). */
+  greetings?: GreetingRule[];
+  /** Extra "go back to the start" phrases (see `GuidedServerConfig.commands`). */
+  commands?: string[];
   matchIntent: IntentMatcher;
   /** Idle expiry of the saved state, refreshed on every turn. */
   conversationTtlSeconds: number;
@@ -168,6 +181,8 @@ class TurnCancelledError extends Error {
 /** Mutable bookkeeping for the one turn being processed. */
 interface TurnRun<TAuthUser> {
   input: GuidedTurnInput<TAuthUser>;
+  /** The engine's own texts for this turn (the defaults, or what the per-turn resolver returned). */
+  strings: GuidedStrings;
   emit: (event: ChatEvent) => void;
   /** Working copy of the conversation state; saved at the end of a successful turn. */
   state: ConversationState;
@@ -225,6 +240,10 @@ export class GuidedEngine<TAuthUser = unknown> {
   private readonly flow: GuidedFlow<TAuthUser>;
   private readonly store: Store;
   private readonly strings: GuidedStrings;
+  private readonly stringsResolver: GuidedStringsResolver<TAuthUser> | undefined;
+  private readonly greetings: GreetingRule[] | undefined;
+  /** The built-in commands plus the server's own, already normalised. */
+  private readonly commands: ReadonlySet<string>;
   private readonly matchIntent: IntentMatcher;
   private readonly ttl: number;
   private readonly keyPrefix: string;
@@ -243,12 +262,34 @@ export class GuidedEngine<TAuthUser = unknown> {
     this.flow = options.flow;
     this.store = options.store;
     this.strings = options.strings;
+    this.stringsResolver = options.stringsResolver;
+    this.greetings = options.greetings;
+    this.commands = new Set([...GLOBAL_COMMANDS, ...(options.commands ?? []).map(normalizeText).filter((phrase) => phrase !== "")]);
     this.matchIntent = options.matchIntent;
     this.ttl = options.conversationTtlSeconds;
     this.keyPrefix = options.keyPrefix ?? "guided:";
     this.lockTtl = options.lockTtlSeconds ?? 30;
     this.onStep = options.onStep;
     this.now = options.now ?? Date.now;
+  }
+
+  /**
+   * The engine's own texts for one turn: the base table, with whatever the per-turn resolver
+   * returned laid over it. A resolver that throws (or returns something unusable) never fails the
+   * turn: the base table is used and the problem is logged.
+   *
+   * @param input The verified turn (the resolver sees its locale, user and conversation id).
+   * @returns A complete string table.
+   */
+  private async resolveStrings(input: GuidedTurnInput<TAuthUser>): Promise<GuidedStrings> {
+    if (!this.stringsResolver) return this.strings;
+    try {
+      const overrides = await this.stringsResolver({ locale: input.locale, authUser: input.authUser, conversationId: input.conversationId });
+      return mergeGuidedStrings(this.strings, overrides);
+    } catch (caught) {
+      console.error("[chatbot] the guided `strings` resolver failed; using the default texts for this turn:", caught);
+      return this.strings;
+    }
   }
 
   /**
@@ -267,10 +308,12 @@ export class GuidedEngine<TAuthUser = unknown> {
   async handleTurn(input: GuidedTurnInput<TAuthUser>, emit: (event: ChatEvent) => void): Promise<void> {
     const conversationId = input.conversationId;
     const finish = (): void => emit({ type: "done", turnId: input.turnId });
+    // The engine's own texts for this turn, resolved before anything can need one (the busy refusal included).
+    const strings = await this.resolveStrings(input);
 
     // Cheap, synchronous, same-process check first.
     if (this.inFlight.has(conversationId)) {
-      emit({ type: "error", error: this.busyError() });
+      emit({ type: "error", error: this.busyError(strings) });
       finish();
       return;
     }
@@ -282,16 +325,16 @@ export class GuidedEngine<TAuthUser = unknown> {
       // Cross-process lock: `incr` returns 1 only for the first caller inside the window.
       lockHeld = (await this.store.incr(lockKey, this.lockTtl)) === 1;
       if (!lockHeld) {
-        emit({ type: "error", error: this.busyError() });
+        emit({ type: "error", error: this.busyError(strings) });
         finish();
         return;
       }
-      await this.runTurn(input, emit);
+      await this.runTurn(input, emit, strings);
     } catch {
       // Anything unexpected (store down, ...). The user never sees the raw error text.
       emit({
         type: "error",
-        error: internalError("guided_internal", this.strings.actionFailed).chatError,
+        error: internalError("guided_internal", strings.actionFailed).chatError,
       });
     } finally {
       this.inFlight.delete(conversationId);
@@ -324,7 +367,7 @@ export class GuidedEngine<TAuthUser = unknown> {
   }
 
   /** The turn proper, running under the lock. May throw; `handleTurn` catches. */
-  private async runTurn(input: GuidedTurnInput<TAuthUser>, emit: (event: ChatEvent) => void): Promise<void> {
+  private async runTurn(input: GuidedTurnInput<TAuthUser>, emit: (event: ChatEvent) => void, strings: GuidedStrings): Promise<void> {
     const stateKey = `${this.keyPrefix}state:${input.conversationId}`;
     const stored = parseState(await this.store.get(stateKey), (id) => Object.prototype.hasOwnProperty.call(this.flow.nodes, id));
     const userKey = deriveUserBindingKey(input.authUser);
@@ -333,7 +376,7 @@ export class GuidedEngine<TAuthUser = unknown> {
     // be continued by that same user. An anonymous request for a bound conversation is refused
     // too, so knowing a conversation id is never enough to read or continue someone's chat.
     if (stored && stored.boundUser !== null && stored.boundUser !== userKey) {
-      emit({ type: "error", error: authzError("guided_conversation_mismatch", this.strings.conversationMismatch).chatError });
+      emit({ type: "error", error: authzError("guided_conversation_mismatch", strings.conversationMismatch).chatError });
       return;
     }
 
@@ -352,7 +395,7 @@ export class GuidedEngine<TAuthUser = unknown> {
           ? { ...event, content: normalizeRichText(event.content), ...(event.hint ? { hint: normalizeRichText(event.hint) } : {}) }
           : event,
       );
-    const run: TurnRun<TAuthUser> = { input, emit: emitClean, state, matchedBy: "none", firstMessage: isNew, hops: 0 };
+    const run: TurnRun<TAuthUser> = { input, strings, emit: emitClean, state, matchedBy: "none", firstMessage: isNew, hops: 0 };
 
     try {
       await this.interpret(run, isNew);
@@ -364,7 +407,7 @@ export class GuidedEngine<TAuthUser = unknown> {
         // A consumer callback (or a malformed runtime option list) failed: apologise
         // generically and show the menu the user was on. (A cancelled turn says nothing: there
         // is nobody listening any more.)
-        run.emit({ type: "text", content: this.strings.actionFailed });
+        run.emit({ type: "text", content: run.strings.actionFailed });
         await this.reshowSafely(run);
       }
     }
@@ -393,7 +436,7 @@ export class GuidedEngine<TAuthUser = unknown> {
       await this.reshow(run);
     } catch {
       run.state.nodeId = this.flow.start;
-      run.state.offered = [this.menuOption()];
+      run.state.offered = [this.menuOption(run)];
       this.emitOptions(run, run.state.offered);
     }
   }
@@ -466,7 +509,7 @@ export class GuidedEngine<TAuthUser = unknown> {
       if (typed) return this.choose(run, typed, "label");
 
       // 3. Global commands.
-      if (GLOBAL_COMMANDS.has(normalizeText(text))) {
+      if (this.commands.has(normalizeText(text))) {
         run.matchedBy = "command";
         return this.restart(run);
       }
@@ -480,7 +523,7 @@ export class GuidedEngine<TAuthUser = unknown> {
       // A plain greeting that no menu entry claimed ("hi", "Good morning") is answered in kind.
       // A confident match above wins, so a flow that deliberately routes "hello" keeps working.
       if (!hit || hit.tentative) {
-        const greeting = detectGreeting(text);
+        const greeting = detectGreeting(text, this.greetings);
         if (greeting !== null) return this.greet(run, greeting);
       }
       // The very first message of a conversation that the bot did not confidently understand
@@ -499,11 +542,11 @@ export class GuidedEngine<TAuthUser = unknown> {
     if (run.firstMessage) return this.restart(run);
     if (node.kind === "attach") {
       // Someone on a file request typed instead of uploading: ask for the file again.
-      run.emit({ type: "text", content: this.strings.unmatched });
+      run.emit({ type: "text", content: run.strings.unmatched });
       await this.reshow(run);
       return;
     }
-    run.emit({ type: "text", content: this.strings.unmatched });
+    run.emit({ type: "text", content: run.strings.unmatched });
     await this.enterNode(run, this.flow.onUnmatched);
   }
 
@@ -514,7 +557,7 @@ export class GuidedEngine<TAuthUser = unknown> {
    */
   private async greet(run: TurnRun<TAuthUser>, greeting: string): Promise<void> {
     run.matchedBy = "command";
-    run.emit({ type: "text", content: this.strings.greeting.replace("{greeting}", greeting) });
+    run.emit({ type: "text", content: run.strings.greeting.replace("{greeting}", greeting) });
     if (run.firstMessage || run.state.nodeId === this.flow.start) return this.restart(run);
     await this.reshow(run);
   }
@@ -546,15 +589,15 @@ export class GuidedEngine<TAuthUser = unknown> {
       // The menu choice may itself be among the guesses (on an `end` node it is the only option);
       // it is appended once, below.
       const shortlist = guesses.filter((option) => option.value !== GUIDED_MENU_VALUE);
-      run.emit({ type: "text", content: hit.tentative ? this.strings.suggest : this.strings.disambiguate });
-      run.state.offered = [...shortlist, this.menuOption()];
+      run.emit({ type: "text", content: hit.tentative ? run.strings.suggest : run.strings.disambiguate });
+      run.state.offered = [...shortlist, this.menuOption(run)];
       this.emitOptions(run, run.state.offered);
       return;
     }
 
     // Free text must never run an action by itself: ask the user to tap to confirm instead.
     if (this.flow.nodes[hit.option.next]?.kind === "action") {
-      run.emit({ type: "text", content: this.strings.confirmQuestion });
+      run.emit({ type: "text", content: run.strings.confirmQuestion });
       run.state.offered = [hit.option];
       this.emitOptions(run, run.state.offered);
       return;
@@ -616,7 +659,7 @@ export class GuidedEngine<TAuthUser = unknown> {
     const text = run.input.text.trim();
 
     // A way out of a question: the global commands still work.
-    if (GLOBAL_COMMANDS.has(normalizeText(text))) {
+    if (this.commands.has(normalizeText(text))) {
       run.matchedBy = "command";
       return this.restart(run);
     }
@@ -626,14 +669,14 @@ export class GuidedEngine<TAuthUser = unknown> {
     // checked here against the node's definition, never against anything the widget reports: a
     // client that skipped its own checks still cannot get a bad answer through. The author's own
     // `validate` only runs on an answer that already passed them.
-    const issue = validateAnswer(this.textInputBlock(run, node), text);
+    const issue = validateAnswer(await this.textInputBlock(run, node), text);
     // An empty answer that got past the check above is a skipped optional question (`required:
     // false`); there is nothing for the author's `validate` to look at.
-    const complaint = issue ? this.issueText(issue) : text === "" ? null : node.validate?.(text, this.context(run));
+    const complaint = issue ? this.issueText(run, issue) : text === "" ? null : node.validate?.(text, this.context(run));
     if (typeof complaint === "string") {
       // Rejected: say why and ask again. The saved state is unchanged.
       run.matchedBy = "none";
-      run.emit({ type: "text", content: complaint === "" ? this.strings.invalidAnswer : complaint });
+      run.emit({ type: "text", content: complaint === "" ? run.strings.invalidAnswer : complaint });
       await this.renderAsk(run, node);
       return;
     }
@@ -657,7 +700,7 @@ export class GuidedEngine<TAuthUser = unknown> {
     const text = run.input.text.trim();
     const place = run.input.location;
 
-    if (GLOBAL_COMMANDS.has(normalizeText(text))) {
+    if (this.commands.has(normalizeText(text))) {
       run.matchedBy = "command";
       return this.restart(run);
     }
@@ -666,10 +709,10 @@ export class GuidedEngine<TAuthUser = unknown> {
     // No place and no words on an optional question is the user choosing to skip it.
     const skipped = place === undefined && text === "" && node.required === false;
     // Words without a place are never an answer, even to an optional question.
-    const issue = skipped ? null : place === undefined && text !== "" ? ({ code: "required", message: "" } satisfies AnswerIssue) : validateAnswer(this.locationBlock(run, node), place);
+    const issue = skipped ? null : place === undefined && text !== "" ? ({ code: "required", message: "" } satisfies AnswerIssue) : validateAnswer(await this.locationBlock(run, node), place);
     if (issue) {
       run.matchedBy = "none";
-      run.emit({ type: "text", content: this.issueText(issue) });
+      run.emit({ type: "text", content: this.issueText(run, issue) });
       await this.renderLocate(run, node);
       return;
     }
@@ -687,12 +730,12 @@ export class GuidedEngine<TAuthUser = unknown> {
     // own definition. `combine` is a widget-side feature: the server just receives the (already
     // merged) file, but an older widget that ignores `combine` sends the pictures separately, so
     // `attachBlock` allows up to the combine limit as well.
-    const issue = validateAnswer(this.attachBlock(node), files);
+    const issue = validateAnswer(await this.attachBlock(run, node), files);
     if (issue) {
       run.matchedBy = "none";
       // The two limits have their own wording in `GuidedStrings`; anything else uses the
       // protocol's message.
-      run.emit({ type: "text", content: issue.code === "max" ? this.strings.tooManyFiles : issue.code === "maxSizeMB" ? this.strings.fileTooLarge : this.issueText(issue) });
+      run.emit({ type: "text", content: issue.code === "max" ? run.strings.tooManyFiles : issue.code === "maxSizeMB" ? run.strings.fileTooLarge : this.issueText(run, issue) });
       await this.renderAttach(run, node);
       return;
     }
@@ -733,10 +776,10 @@ export class GuidedEngine<TAuthUser = unknown> {
     if (node.requiresAuth && !this.isLoggedIn(run)) return this.renderAuthRequired(run);
 
     // Validate against what was offered, never against what the client says it was offered.
-    const issue = validateAnswer(this.optionsBlock(node, state.offered), picks);
+    const issue = validateAnswer(this.optionsBlock(run, node, state.offered), picks);
     if (issue) {
       run.matchedBy = "none";
-      run.emit({ type: "text", content: this.issueText(issue) });
+      run.emit({ type: "text", content: this.issueText(run, issue) });
       await this.reshow(run);
       return;
     }
@@ -791,26 +834,80 @@ export class GuidedEngine<TAuthUser = unknown> {
 
   /** Shows a `message` node: its text, then its options. */
   private async renderMessage(run: TurnRun<TAuthUser>, node: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser>): Promise<void> {
-    const ctx = this.context(run);
-    const text = typeof node.text === "function" ? await node.text(ctx) : node.text;
+    const text = await this.localized(run, node.text);
+    const hint = await this.localized(run, node.hint);
     const options = await this.resolveOptions(run, node);
-    run.emit({ type: "text", content: text, ...(node.hint ? { hint: node.hint } : {}) });
+    const media = typeof node.media === "function" ? await node.media(this.context(run)) : node.media;
+    run.emit({ type: "text", content: text, ...(hint ? { hint } : {}) });
+    this.emitMedia(run, media);
     // A runtime-built list that came out empty would leave the user stuck: offer the menu.
-    run.state.offered = options.length > 0 ? options : [this.menuOption()];
+    run.state.offered = options.length > 0 ? options : [this.menuOption(run)];
     this.emitOptions(run, run.state.offered, node);
   }
 
   /** The `text_input` block an `ask` node shows: the node's `input` plus its label. The same
    *  block is what an answer is checked against, so what is asked and what is accepted agree. */
-  private textInputBlock(run: TurnRun<TAuthUser>, node: AskNode<TAuthUser>): TextInputBlock {
-    const prompt = typeof node.prompt === "function" ? node.prompt(this.context(run)) : node.prompt;
-    return { ...node.input, kind: "text_input", label: node.input.label ?? prompt };
+  private async textInputBlock(run: TurnRun<TAuthUser>, node: AskNode<TAuthUser>): Promise<TextInputBlock> {
+    const prompt = await this.localized(run, node.prompt);
+    const input = typeof node.input === "function" ? await node.input(this.context(run)) : node.input;
+    return { ...input, kind: "text_input", label: input.label ?? prompt };
+  }
+
+  /**
+   * Resolves a piece of flow text for this turn: a plain string as is, a function called with the
+   * turn's context. A function that returns anything but a string is a flow bug and fails the turn
+   * like a throwing callback (generic apology, place kept), instead of sending garbage to the user.
+   *
+   * @param run The turn (gives the callback its context).
+   * @param value The text, or a function producing it. `undefined` stays `undefined`.
+   * @returns The resolved text.
+   */
+  private async localized(run: TurnRun<TAuthUser>, value: Localizable<TAuthUser>): Promise<string>;
+  private async localized(run: TurnRun<TAuthUser>, value: Localizable<TAuthUser> | undefined): Promise<string | undefined>;
+  private async localized(run: TurnRun<TAuthUser>, value: Localizable<TAuthUser> | undefined): Promise<string | undefined> {
+    if (value === undefined) return undefined;
+    const text = typeof value === "function" ? await value(this.context(run)) : value;
+    if (typeof text !== "string") throw new Error("a guided flow text function must return a string");
+    return text;
+  }
+
+  /**
+   * Shows pictures and videos a flow declared, in order. A block that does not pass the protocol's
+   * `media` rules is not sent: the viewer gets its `fallback` text (else its caption) instead, so
+   * a bad URL costs the picture, never the conversation. Extra blocks past the per-result cap are
+   * dropped with a warning. Never throws.
+   *
+   * @param run The turn.
+   * @param blocks The declared media (may be `undefined` or not an array).
+   */
+  private emitMedia(run: TurnRun<TAuthUser>, blocks: GuidedMedia[] | undefined): void {
+    if (blocks === undefined || blocks === null) return;
+    if (!Array.isArray(blocks)) {
+      console.warn("[chatbot] guided flow: \"media\" must be an array; ignored.");
+      return;
+    }
+    let shown = 0;
+    for (const raw of blocks) {
+      if (shown >= MAX_MEDIA_PER_RESULT) {
+        console.warn(`[chatbot] guided flow: more than ${MAX_MEDIA_PER_RESULT} media blocks; the rest are dropped.`);
+        break;
+      }
+      shown += 1;
+      const block = { ...raw, kind: "media" } as MediaBlock;
+      if (isUiBlock(block)) {
+        run.emit({ type: "ui", block });
+        continue;
+      }
+      console.warn("[chatbot] guided flow: a media block was refused (needs type image|video and an https url without credentials); sending its fallback text.");
+      const text = typeof raw?.fallback === "string" && raw.fallback !== "" ? raw.fallback : typeof raw?.caption === "string" ? raw.caption : "";
+      if (text !== "") run.emit({ type: "text", content: text });
+    }
   }
 
   /** Shows an `ask` node as a text-input card (its prompt is the card's label). */
   private async renderAsk(run: TurnRun<TAuthUser>, node: AskNode<TAuthUser>): Promise<void> {
     run.state.offered = [];
-    run.emit({ type: "ui", block: this.textInputBlock(run, node) });
+    run.emit({ type: "ui", block: await this.textInputBlock(run, node) });
   }
 
   /**
@@ -819,7 +916,9 @@ export class GuidedEngine<TAuthUser = unknown> {
    * (an older widget that ignores `combine` sends the pictures separately), else 1, unless the node
    * says `multiple` without a limit.
    */
-  private attachBlock(node: AttachNode<TAuthUser>): AttachmentRequestBlock {
+  private async attachBlock(run: TurnRun<TAuthUser>, node: AttachNode<TAuthUser>): Promise<AttachmentRequestBlock> {
+    const label = await this.localized(run, node.prompt);
+    const hint = await this.localized(run, node.hint);
     const declaredMax = node.validations?.max === undefined ? undefined : Number(node.validations.max);
     const max = declaredMax ?? node.combine?.maxFiles ?? (node.multiple ? undefined : 1);
     const multiple = node.multiple === true || (max !== undefined && max > 1);
@@ -828,31 +927,32 @@ export class GuidedEngine<TAuthUser = unknown> {
     if (!multiple || max === 1) delete validations.max;
     return {
       kind: "attachment_request",
-      label: node.prompt,
+      label,
       accept: node.accept,
       ...(multiple ? { multiple } : {}),
       ...(node.required !== undefined ? { required: node.required } : {}),
       ...(Object.keys(validations).length > 0 ? { validations } : {}),
       ...(node.combine ? { combine: node.combine } : {}),
-      ...(node.hint !== undefined ? { hint: node.hint } : {}),
+      ...(hint !== undefined ? { hint } : {}),
     };
   }
 
   /** Shows an `attach` node as a file request, plus its skip choice when it has one. */
   private async renderAttach(run: TurnRun<TAuthUser>, node: AttachNode<TAuthUser>): Promise<void> {
-    run.emit({ type: "ui", block: this.attachBlock(node) });
-    run.state.offered = node.skip ? [{ label: node.skip.label, value: GUIDED_SKIP_VALUE, next: node.skip.next }] : [];
+    run.emit({ type: "ui", block: await this.attachBlock(run, node) });
+    run.state.offered = node.skip ? [{ label: await this.localized(run, node.skip.label), value: GUIDED_SKIP_VALUE, next: node.skip.next }] : [];
     if (run.state.offered.length > 0) this.emitOptions(run, run.state.offered);
   }
 
   /** The `location_request` block a `locate` node shows, and the one a shared place is checked
    *  against, so what is asked and what is accepted agree. */
-  private locationBlock(run: TurnRun<TAuthUser>, node: LocateNode<TAuthUser>): LocationRequestBlock {
-    const label = typeof node.prompt === "function" ? node.prompt(this.context(run)) : node.prompt;
+  private async locationBlock(run: TurnRun<TAuthUser>, node: LocateNode<TAuthUser>): Promise<LocationRequestBlock> {
+    const label = await this.localized(run, node.prompt);
+    const hint = await this.localized(run, node.hint);
     return {
       kind: "location_request",
       label,
-      ...(node.hint !== undefined ? { hint: node.hint } : {}),
+      ...(hint !== undefined ? { hint } : {}),
       ...(node.required !== undefined ? { required: node.required } : {}),
     };
   }
@@ -860,7 +960,7 @@ export class GuidedEngine<TAuthUser = unknown> {
   /** Shows a `locate` node as a location card (its prompt is the card's label). */
   private async renderLocate(run: TurnRun<TAuthUser>, node: LocateNode<TAuthUser>): Promise<void> {
     run.state.offered = [];
-    run.emit({ type: "ui", block: this.locationBlock(run, node) });
+    run.emit({ type: "ui", block: await this.locationBlock(run, node) });
   }
 
   /** Runs an `action` node's consumer code and shows what it returned. */
@@ -879,9 +979,11 @@ export class GuidedEngine<TAuthUser = unknown> {
   }
 
   /** Shows an `end` node: its text and a way back (to `next`, else to the start). */
-  private async renderEnd(run: TurnRun<TAuthUser>, node: EndNode): Promise<void> {
-    run.emit({ type: "text", content: node.text, ...(node.hint ? { hint: node.hint } : {}) });
-    run.state.offered = [{ ...this.menuOption(), next: node.next ?? this.flow.start }];
+  private async renderEnd(run: TurnRun<TAuthUser>, node: EndNode<TAuthUser>): Promise<void> {
+    const text = await this.localized(run, node.text);
+    const hint = await this.localized(run, node.hint);
+    run.emit({ type: "text", content: text, ...(hint ? { hint } : {}) });
+    run.state.offered = [{ ...this.menuOption(run), next: node.next ?? this.flow.start }];
     this.emitOptions(run, run.state.offered);
   }
 
@@ -899,13 +1001,16 @@ export class GuidedEngine<TAuthUser = unknown> {
       run.emit({ type: "text", content: message, ...(hint ? { hint } : {}) });
     });
     if (result.link) run.emit({ type: "ui", block: { kind: "link_button", label: result.link.label, url: result.link.url } });
+    this.emitMedia(run, result.media);
+    // Notifications for the host page come after the visible messages and before the options.
+    for (const signal of toSignalEvents(result.signals, "guided flow")) run.emit(signal);
 
     if (result.next !== undefined) {
       await this.enterNode(run, result.next);
       return;
     }
     const options = result.options ? this.checkOptions(result.options) : [];
-    run.state.offered = options.length > 0 ? options : [this.menuOption()];
+    run.state.offered = options.length > 0 ? options : [this.menuOption(run)];
     this.emitOptions(run, run.state.offered);
   }
 
@@ -915,12 +1020,14 @@ export class GuidedEngine<TAuthUser = unknown> {
   private async renderAuthRequired(run: TurnRun<TAuthUser>): Promise<void> {
     const auth = this.flow.authRequired;
     if (auth) {
-      run.emit({ type: "text", content: auth.text });
+      const text = await this.localized(run, auth.text);
+      const linkLabel = await this.localized(run, auth.linkLabel);
+      run.emit({ type: "text", content: text });
       run.emit({
         type: "ui",
         block: {
           kind: "link_button",
-          label: auth.linkLabel,
+          label: linkLabel,
           url: auth.linkUrl,
           // Only set when the flow asked for it, so the default block stays exactly as before.
           ...(auth.newTab === undefined ? {} : { newTab: auth.newTab }),
@@ -939,7 +1046,7 @@ export class GuidedEngine<TAuthUser = unknown> {
     if (node?.kind === "ask") return this.renderAsk(run, node);
     if (node?.kind === "attach") return this.renderAttach(run, node);
     if (node?.kind === "locate") return this.renderLocate(run, node);
-    if (run.state.offered.length === 0) run.state.offered = [this.menuOption()];
+    if (run.state.offered.length === 0) run.state.offered = [this.menuOption(run)];
     // The same card as before the error: a message node keeps drawing its options the way it chose.
     this.emitOptions(run, run.state.offered, node?.kind === "message" ? node : undefined);
   }
@@ -953,10 +1060,10 @@ export class GuidedEngine<TAuthUser = unknown> {
    * chose any. Each field is left out of the block when the node did not set it, so a plain card is
    * byte-for-byte what older servers sent.
    */
-  private optionsBlock(node: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser> | undefined, options: OfferedOption[]): OptionsBlock {
+  private optionsBlock(run: TurnRun<TAuthUser>, node: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser> | undefined, options: OfferedOption[]): OptionsBlock {
     return {
       kind: "options",
-      label: this.strings.optionsLabel,
+      label: run.strings.optionsLabel,
       options: options.map((o) => ({ label: o.label, value: o.value, ...(o.description !== undefined ? { description: o.description } : {}) })),
       ...(node?.display !== undefined ? { display: node.display } : {}),
       ...(node?.searchable !== undefined ? { searchable: node.searchable } : {}),
@@ -973,14 +1080,14 @@ export class GuidedEngine<TAuthUser = unknown> {
    *   engine's own cards (a shortlist, the menu button, a skip choice), which are always buttons.
    */
   private emitOptions(run: TurnRun<TAuthUser>, options: OfferedOption[], node?: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser>): void {
-    run.emit({ type: "ui", block: this.optionsBlock(node, options) });
+    run.emit({ type: "ui", block: this.optionsBlock(run, node, options) });
   }
 
   /** The text to show for a failed answer. A missing answer uses the flow's own "invalid answer"
    *  wording (`GuidedStrings.invalidAnswer`, so a translated flow stays translated); any other
    *  rule says what was wrong. */
-  private issueText(issue: AnswerIssue): string {
-    return issue.code === "required" ? this.strings.invalidAnswer : issue.message;
+  private issueText(run: TurnRun<TAuthUser>, issue: AnswerIssue): string {
+    return issue.code === "required" ? run.strings.invalidAnswer : issue.message;
   }
 
   /** Resolves a `message` node's options (static or function) and validates them. */
@@ -1017,8 +1124,8 @@ export class GuidedEngine<TAuthUser = unknown> {
   }
 
   /** The built-in "back to the main menu" choice. */
-  private menuOption(): OfferedOption {
-    return { label: this.strings.menuLabel, value: GUIDED_MENU_VALUE, next: this.flow.start };
+  private menuOption(run: TurnRun<TAuthUser>): OfferedOption {
+    return { label: run.strings.menuLabel, value: GUIDED_MENU_VALUE, next: this.flow.start };
   }
 
   /** Whether this turn carries a verified user. */
@@ -1038,7 +1145,7 @@ export class GuidedEngine<TAuthUser = unknown> {
   }
 
   /** The error for a turn that arrived while another one was running. */
-  private busyError(): ChatError {
-    return { category: "other", code: "guided_turn_in_progress", message: this.strings.busy, retryable: true };
+  private busyError(strings: GuidedStrings): ChatError {
+    return { category: "other", code: "guided_turn_in_progress", message: strings.busy, retryable: true };
   }
 }

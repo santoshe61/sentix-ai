@@ -30,7 +30,8 @@ const ALL_EVENT_NAMES: WidgetEventName[] = [
   "FormEvent",
   "ToolEvent",
   "ToolResultEvent",
-  "AuthenticationEvent",
+  "SignalEvent",
+  "LinkEvent",
   "RatingEvent",
   "ErrorEvent",
 ];

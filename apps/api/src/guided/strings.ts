@@ -31,11 +31,24 @@ export const DEFAULT_GUIDED_STRINGS: GuidedStrings = {
  * @returns A complete string table.
  */
 export function resolveGuidedStrings(overrides?: Partial<GuidedStrings>): GuidedStrings {
-  const resolved: GuidedStrings = { ...DEFAULT_GUIDED_STRINGS };
-  if (!overrides) return resolved;
+  return mergeGuidedStrings(DEFAULT_GUIDED_STRINGS, overrides);
+}
+
+/**
+ * Lays `overrides` over a complete string table, with the same guard as `resolveGuidedStrings`:
+ * only a non-empty string replaces a value, anything else (including a key that does not exist)
+ * is ignored. Used for the per-turn resolver, whose result is merged over the server's base table.
+ *
+ * @param base A complete string table (not modified).
+ * @param overrides Partial strings, for example what a per-turn resolver returned.
+ * @returns A new complete table.
+ */
+export function mergeGuidedStrings(base: GuidedStrings, overrides?: Partial<GuidedStrings> | null): GuidedStrings {
+  const merged: GuidedStrings = { ...base };
+  if (typeof overrides !== "object" || overrides === null) return merged;
   for (const key of Object.keys(DEFAULT_GUIDED_STRINGS) as Array<keyof GuidedStrings>) {
     const value = overrides[key];
-    if (typeof value === "string" && value.length > 0) resolved[key] = value;
+    if (typeof value === "string" && value.length > 0) merged[key] = value;
   }
-  return resolved;
+  return merged;
 }
