@@ -105,6 +105,34 @@ createGuidedServer({
   `busy`, `conversationMismatch`, `menuLabel`, `invalidAnswer`, `tooManyFiles`, `fileTooLarge`,
   `optionsLabel`, `confirmQuestion`.
 
+### Messages for answers that break a rule
+
+When an answer breaks one of its question's own rules (a minimum length, a pattern, a file that is
+too large, ...) the engine says why in English by default. Word it yourself, per turn, with
+`describeIssue`:
+
+```ts
+createGuidedServer({
+  flow,
+  describeIssue: (issue, { locale, block }) => {
+    if (locale !== "hi") return undefined;                 // undefined keeps the default wording
+    switch (issue.code) {
+      case "minLength": return `कम से कम ${issue.limit} अक्षर लिखें।`;
+      case "maxSizeMB": return `हर फ़ाइल ${issue.limit} MB से छोटी हो।`;
+      case "required":  return "यह ज़रूरी है।";
+      default:          return undefined;
+    }
+  },
+});
+```
+
+The issue has a stable `code` (`required`, `type`, `pattern`, `min`, `max`, `step`, `minLength`,
+`maxLength`, `maxSizeMB`, `option`) and, where the rule has a value, its `limit`. The second argument is
+the turn's context plus the `block` that was asked, so a `min` on a number can be told from a `min` on a
+number of files. It covers text answers, choices, file requests and the location check. An `ask` node's own
+`validate` function returns its own text and is not affected. A hook that throws falls back to the default
+wording.
+
 ## 4. Understanding what people type
 
 Free text is matched in **any script**. Accents are folded only on Latin, Greek and Cyrillic letters
@@ -192,7 +220,7 @@ createGuidedServer({
 - [ ] `locale` reaches the turn on every channel you serve (widget `i18n.locale`, `whatsapp.resolveLocale`).
 - [ ] Flow text is a function of `ctx` wherever it is shown; option labels follow the language;
       `value`s do not.
-- [ ] `strings` is a function (or an object) with the engine's sentences.
+- [ ] `strings` is a function (or an object) with the engine's sentences, and `describeIssue` words rule messages.
 - [ ] `phrases` cover the scripts your users type; `greetings` and `commands` added.
 - [ ] A language-change node sends `sentix.locale`; the page lists it in `features.signals.builtIn`
       or stores it.

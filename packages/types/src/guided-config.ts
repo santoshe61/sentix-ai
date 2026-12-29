@@ -1,4 +1,5 @@
-import type { GuidedFlow } from "./guided-flow.js";
+import type { AnswerIssue, AttachmentRequestBlock, LocationRequestBlock, OptionsBlock, TextInputBlock } from "@sentix-ai/protocol";
+import type { GuidedContext, GuidedFlow } from "./guided-flow.js";
 import type { IntentMatcher } from "./intent.js";
 import type { VerifyAuth } from "./auth.js";
 import type { Store, TieredStoreOptions } from "./store.js";
@@ -75,6 +76,22 @@ export type GuidedStringsResolver<TAuthUser = unknown> = (context: {
   conversationId: string;
 }) => Partial<GuidedStrings> | Promise<Partial<GuidedStrings>>;
 
+/**
+ * Words the message for an answer that broke one of its question's own rules (a minimum length,
+ * a pattern, a file too large, ...), so it can follow the user's language. Called once per
+ * failed answer, with the issue's stable `code` and, where the rule has one, its `limit`, plus
+ * the turn's context and the question `block` that was asked (so a `min` on a number can be
+ * told from a `min` on a count of files). Return `undefined` (or an empty string) to keep the
+ * default wording: `GuidedStrings` for `required`, `max` / `maxSizeMB` of a file request, and
+ * the protocol's English message for everything else. It may be async. If it throws, the default
+ * wording is used and the error is logged. An `ask` node's own `validate` function is not
+ * affected: it already returns its own text.
+ */
+export type GuidedIssueDescriber<TAuthUser = unknown> = (
+  issue: AnswerIssue,
+  context: GuidedContext<TAuthUser> & { block: TextInputBlock | OptionsBlock | AttachmentRequestBlock | LocationRequestBlock },
+) => string | undefined | Promise<string | undefined>;
+
 export interface GuidedServerConfig<TAuthUser = unknown> {
   flow: GuidedFlow<TAuthUser>;
   /** Anonymous visitors are allowed: a `null` result means "no user", never an error. */
@@ -106,6 +123,12 @@ export interface GuidedServerConfig<TAuthUser = unknown> {
    * ignored), so write it the natural way. They also work as a way out of a question.
    */
   commands?: string[];
+  /**
+   * Words the message for an answer that broke its question's own rules, per turn. See
+   * `GuidedIssueDescriber`. Unset: the default English wording (`strings` for the required and
+   * file-limit cases).
+   */
+  describeIssue?: GuidedIssueDescriber<TAuthUser>;
   /** Idle expiry of conversation state, refreshed on every turn. Default 1800. */
   conversationTtlSeconds?: number;
   /**

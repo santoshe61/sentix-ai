@@ -243,3 +243,18 @@ test("a block that asks nothing is always valid", () => {
   assert.equal(validateAnswer({ kind: "link_button", label: "Go", url: "/x" }, undefined), null);
   assert.equal(validateAnswer({ kind: "carousel_v9" }, "anything"), null);
 });
+
+test("an issue carries the value of the rule that failed, so a caller can word it in another language", () => {
+  const text = (validations: Record<string, unknown>, value: string) =>
+    validateAnswer({ kind: "text_input", label: "x", validations } as never, value);
+  assert.equal(text({ minLength: 20 }, "short")?.limit, 20);
+  assert.equal(text({ maxLength: 3 }, "toolong")?.limit, 3);
+  assert.equal(validateAnswer({ kind: "text_input", label: "x", inputType: "number", validations: { min: 5 } } as never, "2")?.limit, 5);
+  assert.equal(validateAnswer({ kind: "text_input", label: "x", inputType: "number", validations: { max: 5 } } as never, "9")?.limit, 5);
+  assert.equal(validateAnswer({ kind: "attachment_request", label: "x", accept: "image", multiple: true, validations: { max: 2 } } as never, [{ size: 1 }, { size: 1 }, { size: 1 }])?.limit, 2);
+  assert.equal(validateAnswer({ kind: "attachment_request", label: "x", accept: "image", validations: { maxSizeMB: 1 } } as never, [{ size: 2 * 1024 * 1024 }])?.limit, 1);
+  // Rules with no value have no limit field at all.
+  const required = validateAnswer({ kind: "text_input", label: "x" } as never, "");
+  assert.equal(required?.code, "required");
+  assert.ok(required && !("limit" in required));
+});

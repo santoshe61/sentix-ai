@@ -26,6 +26,7 @@ import type {
   GuidedStepEventPayload,
   GreetingRule,
   GuidedStrings,
+  GuidedIssueDescriber,
   GuidedStringsResolver,
   IntentCandidate,
   IntentMatcher,
@@ -131,6 +132,8 @@ export interface GuidedEngineOptions<TAuthUser> {
   greetings?: GreetingRule[];
   /** Extra "go back to the start" phrases (see `GuidedServerConfig.commands`). */
   commands?: string[];
+  /** Words the message of a failed answer per turn (see `GuidedServerConfig.describeIssue`). */
+  describeIssue?: GuidedIssueDescriber<TAuthUser>;
   matchIntent: IntentMatcher;
   /** Idle expiry of the saved state, refreshed on every turn. */
   conversationTtlSeconds: number;
@@ -244,6 +247,7 @@ export class GuidedEngine<TAuthUser = unknown> {
   private readonly greetings: GreetingRule[] | undefined;
   /** The built-in commands plus the server's own, already normalised. */
   private readonly commands: ReadonlySet<string>;
+  private readonly describeIssue: GuidedIssueDescriber<TAuthUser> | undefined;
   private readonly matchIntent: IntentMatcher;
   private readonly ttl: number;
   private readonly keyPrefix: string;
@@ -264,6 +268,7 @@ export class GuidedEngine<TAuthUser = unknown> {
     this.strings = options.strings;
     this.stringsResolver = options.stringsResolver;
     this.greetings = options.greetings;
+    this.describeIssue = options.describeIssue;
     this.commands = new Set([...GLOBAL_COMMANDS, ...(options.commands ?? []).map(normalizeText).filter((phrase) => phrase !== "")]);
     this.matchIntent = options.matchIntent;
     this.ttl = options.conversationTtlSeconds;
@@ -669,10 +674,11 @@ export class GuidedEngine<TAuthUser = unknown> {
     // checked here against the node's definition, never against anything the widget reports: a
     // client that skipped its own checks still cannot get a bad answer through. The author's own
     // `validate` only runs on an answer that already passed them.
-    const issue = validateAnswer(await this.textInputBlock(run, node), text);
+    const askBlock = await this.textInputBlock(run, node);
+    const issue = validateAnswer(askBlock, text);
     // An empty answer that got past the check above is a skipped optional question (`required:
     // false`); there is nothing for the author's `validate` to look at.
-    const complaint = issue ? this.issueText(run, issue) : text === "" ? null : node.validate?.(text, this.context(run));
+    const complaint = issue ? await this.issueText(run, issue, askBlock) : text === "" ? null : node.validate?.(text, this.context(run));
     if (typeof complaint === "string") {
       // Rejected: say why and ask again. The saved state is unchanged.
       run.matchedBy = "none";
@@ -709,10 +715,11 @@ export class GuidedEngine<TAuthUser = unknown> {
     // No place and no words on an optional question is the user choosing to skip it.
     const skipped = place === undefined && text === "" && node.required === false;
     // Words without a place are never an answer, even to an optional question.
-    const issue = skipped ? null : place === undefined && text !== "" ? ({ code: "required", message: "" } satisfies AnswerIssue) : validateAnswer(await this.locationBlock(run, node), place);
+    const locateBlock = await this.locationBlock(run, node);
+    const issue = skipped ? null : place === undefined && text !== "" ? ({ code: "required", message: "" } satisfies AnswerIssue) : validateAnswer(locateBlock, place);
     if (issue) {
       run.matchedBy = "none";
-      run.emit({ type: "text", content: this.issueText(run, issue) });
+      run.emit({ type: "text", content: await this.issueText(run, issue, locateBlock) });
       await this.renderLocate(run, node);
       return;
     }
@@ -730,12 +737,13 @@ export class GuidedEngine<TAuthUser = unknown> {
     // own definition. `combine` is a widget-side feature: the server just receives the (already
     // merged) file, but an older widget that ignores `combine` sends the pictures separately, so
     // `attachBlock` allows up to the combine limit as well.
-    const issue = validateAnswer(await this.attachBlock(run, node), files);
+    const attachRequest = await this.attachBlock(run, node);
+    const issue = validateAnswer(attachRequest, files);
     if (issue) {
       run.matchedBy = "none";
       // The two limits have their own wording in `GuidedStrings`; anything else uses the
       // protocol's message.
-      run.emit({ type: "text", content: issue.code === "max" ? run.strings.tooManyFiles : issue.code === "maxSizeMB" ? run.strings.fileTooLarge : this.issueText(run, issue) });
+      run.emit({ type: "text", content: await this.issueText(run, issue, attachRequest) });
       await this.renderAttach(run, node);
       return;
     }
@@ -776,10 +784,11 @@ export class GuidedEngine<TAuthUser = unknown> {
     if (node.requiresAuth && !this.isLoggedIn(run)) return this.renderAuthRequired(run);
 
     // Validate against what was offered, never against what the client says it was offered.
-    const issue = validateAnswer(this.optionsBlock(run, node, state.offered), picks);
+    const choiceBlock = this.optionsBlock(run, node, state.offered);
+    const issue = validateAnswer(choiceBlock, picks);
     if (issue) {
       run.matchedBy = "none";
-      run.emit({ type: "text", content: this.issueText(run, issue) });
+      run.emit({ type: "text", content: await this.issueText(run, issue, choiceBlock) });
       await this.reshow(run);
       return;
     }
@@ -1086,7 +1095,21 @@ export class GuidedEngine<TAuthUser = unknown> {
   /** The text to show for a failed answer. A missing answer uses the flow's own "invalid answer"
    *  wording (`GuidedStrings.invalidAnswer`, so a translated flow stays translated); any other
    *  rule says what was wrong. */
-  private issueText(run: TurnRun<TAuthUser>, issue: AnswerIssue): string {
+  private async issueText(run: TurnRun<TAuthUser>, issue: AnswerIssue, block: TextInputBlock | OptionsBlock | AttachmentRequestBlock | LocationRequestBlock): Promise<string> {
+    // The host's own wording first (per turn, so it can follow the user's language).
+    if (this.describeIssue) {
+      try {
+        const custom = await this.describeIssue(issue, { ...this.context(run), block });
+        if (typeof custom === "string" && custom !== "") return custom;
+      } catch (caught) {
+        console.error("[chatbot] guided `describeIssue` failed; using the default wording:", caught);
+      }
+    }
+    // The file request's two limits have their own wording in `GuidedStrings`.
+    if (block.kind === "attachment_request") {
+      if (issue.code === "max") return run.strings.tooManyFiles;
+      if (issue.code === "maxSizeMB") return run.strings.fileTooLarge;
+    }
     return issue.code === "required" ? run.strings.invalidAnswer : issue.message;
   }
 

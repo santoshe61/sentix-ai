@@ -24,7 +24,7 @@ export class GuidedFlowError extends Error {
  *  - a node with no way forward: a `message` node with a static, empty option list;
  *  - duplicate option labels or values within one node, compared case-insensitively because a
  *    tapped option comes back as its label (a duplicate label would be ambiguous);
- *  - `hint` (optional muted line) on a node or an `ask` input that is not a string;
+ *  - `hint` (optional muted line) on a node or an `ask` input that is neither a string nor (on a node) a function;
  *  - `requiresAuth` used while `flow.authRequired` is missing, and `authRequired` itself: `reshow` /
  *    `newTab` must be booleans and the login link must be a valid `link_button`;
  *  - the shared input keys, checked with the protocol's own `isUiBlock` so a flow can never hold a
@@ -76,10 +76,12 @@ export function collectFlowProblems<TAuthUser>(flow: GuidedFlow<TAuthUser>): str
     }
     const declaresTargets = Array.isArray(node.targets);
 
-    // `hint` (message, end, attach, locate) is a plain muted line; anything but a string would
-    // reach the widget as a broken card. (`ask` carries it in `input.hint`, checked as a block.)
-    if ((node as { hint?: unknown }).hint !== undefined && typeof (node as { hint?: unknown }).hint !== "string") {
-      problems.push(`Node "${id}": hint must be a string.`);
+    // `hint` (message, end, attach, locate) is a plain muted line: a string, or a function of the
+    // turn's context (`Localizable`, which runs per turn and so cannot be checked here). Anything
+    // else would reach the widget as a broken card. (`ask` carries it in `input.hint`, checked as a block.)
+    const nodeHint = (node as { hint?: unknown }).hint;
+    if (nodeHint !== undefined && typeof nodeHint !== "string" && typeof nodeHint !== "function") {
+      problems.push(`Node "${id}": hint must be a string or a function returning one.`);
     }
 
     switch (node.kind) {

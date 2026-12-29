@@ -53,6 +53,13 @@ export interface AnswerIssue {
   code: "required" | "type" | "pattern" | "min" | "max" | "step" | "minLength" | "maxLength" | "maxSizeMB" | "option";
   /** Plain English explanation, safe to show to the visitor. */
   message: string;
+  /**
+   * The value of the rule that failed, when it has one: the bound of `min`, `max`, `minLength` or
+   * `maxLength`, the `step`, or the `maxSizeMB`. Lets a caller word the message itself in another
+   * language ("at least {limit} characters") without parsing the English text. Absent for rules
+   * with no value (`required`, `type`, `option`, `pattern`).
+   */
+  limit?: number | string;
 }
 
 /** Anything with a byte size: a browser `File`, or the `{ size }` a server learned from an upload. */
@@ -121,8 +128,8 @@ function isBlank(value: unknown): boolean {
 }
 
 /** Builds an `AnswerIssue`. */
-function issue(code: AnswerIssue["code"], message: string): AnswerIssue {
-  return { code, message };
+function issue(code: AnswerIssue["code"], message: string, limit?: number | string): AnswerIssue {
+  return limit === undefined ? { code, message } : { code, message, limit };
 }
 
 /** ISO shape each date/time `inputType` submits. A value that does not fit can never be compared
@@ -174,7 +181,7 @@ function validateText(block: TextInputBlock, value: unknown): AnswerIssue | null
   const text = typeof value === "number" ? String(value) : value.trim();
   // Whitespace only counts as no answer, the same way the widget's own check reads it.
   if (text === "") return required ? issue("required", "This answer is required.") : null;
-  if (text.length > MAX_ANSWER_LENGTH) return issue("maxLength", `Use at most ${MAX_ANSWER_LENGTH} characters.`);
+  if (text.length > MAX_ANSWER_LENGTH) return issue("maxLength", `Use at most ${MAX_ANSWER_LENGTH} characters.`, MAX_ANSWER_LENGTH);
 
   const inputType = block.inputType;
   const rules = effectiveTextValidations(inputType, block.validations);
@@ -192,17 +199,17 @@ function validateText(block: TextInputBlock, value: unknown): AnswerIssue | null
     const n = Number(text);
     const min = asNumber(rules.min);
     const max = asNumber(rules.max);
-    if (min !== undefined && n < min) return issue("min", `Enter ${min} or more.`);
-    if (max !== undefined && n > max) return issue("max", `Enter ${max} or less.`);
+    if (min !== undefined && n < min) return issue("min", `Enter ${min} or more.`, min);
+    if (max !== undefined && n > max) return issue("max", `Enter ${max} or less.`, max);
     if (rules.step !== undefined && rules.step > 0) {
       // Steps count from `min` (or 0). Compare with a small tolerance, because 0.1 + 0.2 style
       // floating point error would otherwise reject a perfectly good decimal step.
       const steps = (n - (min ?? 0)) / rules.step;
-      if (Math.abs(steps - Math.round(steps)) > 1e-9) return issue("step", `Enter a multiple of ${rules.step}.`);
+      if (Math.abs(steps - Math.round(steps)) > 1e-9) return issue("step", `Enter a multiple of ${rules.step}.`, rules.step);
     }
   } else if (temporalShape) {
-    if (rules.min !== undefined && rules.min !== "" && text < String(rules.min)) return issue("min", `Enter ${rules.min} or later.`);
-    if (rules.max !== undefined && rules.max !== "" && text > String(rules.max)) return issue("max", `Enter ${rules.max} or earlier.`);
+    if (rules.min !== undefined && rules.min !== "" && text < String(rules.min)) return issue("min", `Enter ${rules.min} or later.`, String(rules.min));
+    if (rules.max !== undefined && rules.max !== "" && text > String(rules.max)) return issue("max", `Enter ${rules.max} or earlier.`, String(rules.max));
   }
 
   // 3. Length and pattern apply to text-like input only. A split "tel" answer is "<code> <number>":
@@ -216,10 +223,10 @@ function validateText(block: TextInputBlock, value: unknown): AnswerIssue | null
       if (code !== "" && !new RegExp(TEL_CODE_PATTERN).test(code)) return issue("pattern", "Enter a valid country code.");
     }
     if (rules.minLength !== undefined && subject.length < rules.minLength) {
-      return issue("minLength", `Use at least ${rules.minLength} characters.`);
+      return issue("minLength", `Use at least ${rules.minLength} characters.`, rules.minLength);
     }
     if (rules.maxLength !== undefined && subject.length > rules.maxLength) {
-      return issue("maxLength", `Use at most ${rules.maxLength} characters.`);
+      return issue("maxLength", `Use at most ${rules.maxLength} characters.`, rules.maxLength);
     }
     if (rules.pattern !== undefined) {
       const re = compileFullMatch(rules.pattern);
@@ -257,8 +264,8 @@ function validateOptions(block: OptionsBlock, value: unknown): AnswerIssue | nul
   if (block.multiple) {
     const min = asNumber(block.validations?.min);
     const max = asNumber(block.validations?.max);
-    if (min !== undefined && picked.length < min) return issue("min", `Choose at least ${min}.`);
-    if (max !== undefined && picked.length > max) return issue("max", `Choose at most ${max}.`);
+    if (min !== undefined && picked.length < min) return issue("min", `Choose at least ${min}.`, min);
+    if (max !== undefined && picked.length > max) return issue("max", `Choose at most ${max}.`, max);
   }
   return null;
 }
@@ -376,12 +383,12 @@ function validateFiles(block: AttachmentRequestBlock, value: unknown): AnswerIss
   // the number it merges.
   const several = block.multiple === true || block.combine !== undefined;
   const max = several ? (asNumber(rules?.max) ?? block.combine?.maxFiles) : 1;
-  if (min !== undefined && files.length < min) return issue("min", `Attach at least ${min} files.`);
-  if (max !== undefined && files.length > max) return issue("max", `Attach at most ${max} ${max === 1 ? "file" : "files"}.`);
+  if (min !== undefined && files.length < min) return issue("min", `Attach at least ${min} files.`, min);
+  if (max !== undefined && files.length > max) return issue("max", `Attach at most ${max} ${max === 1 ? "file" : "files"}.`, max);
 
   if (rules?.maxSizeMB !== undefined) {
     const limit = rules.maxSizeMB * 1024 * 1024;
-    if (files.some((f) => f.size > limit)) return issue("maxSizeMB", `Each file must be ${rules.maxSizeMB} MB or smaller.`);
+    if (files.some((f) => f.size > limit)) return issue("maxSizeMB", `Each file must be ${rules.maxSizeMB} MB or smaller.`, rules.maxSizeMB);
   }
   return null;
 }

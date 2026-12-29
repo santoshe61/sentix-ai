@@ -311,6 +311,7 @@ On the widget set `features: { startOnOpen: true }` so the menu appears when the
 | `gateway` | Only `rateLimits` and `maxAttachmentRequestBytes` apply. |
 | `matchIntent` | Replace the built-in keyword matcher: `(text, candidates, ctx) => match`. An error counts as "no match". See "Writing a `matchIntent`" below. |
 | `strings` | Override any text the engine writes itself (see below). An object applies to everyone; a function `({ locale, authUser, conversationId }) => Partial<GuidedStrings>` (async allowed) is called every turn, so the texts can follow the user's language. |
+| `describeIssue` | `(issue, { ...ctx, block }) => string | undefined`: words the message of an answer that broke its question's own rules (a minimum length, a pattern, a file limit, ...) per turn. The issue has a stable `code` and, where the rule has a value, a `limit`. `undefined` keeps the default wording. |
 | `commands` | Extra typed phrases that mean "go back to the start", added to the built-in English ones (`menu`, `main menu`, `start over`, `restart`, `back`, `home`). Words of several languages can share the list. |
 | `greetings` | Extra greetings to recognise, `[{ pattern, canonical }]`; the pattern is tested against the whole normalised message and wins over the built-in ones. |
 | `conversationTtlSeconds` | How long conversation state is kept. |

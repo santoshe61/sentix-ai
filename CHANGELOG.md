@@ -4,6 +4,70 @@ All notable changes to `sentix-ai`, newest first. The short release notes that n
 come from Changesets (`.changeset/`, written to `apps/api/CHANGELOG.md` at release time). This file is
 the fuller development log, folded together at each release.
 
+## 0.2.0 — 2026-12-29
+
+Upgrade notes:
+
+- **Breaking for custom CSS:** the widget's CSS classes `cb-*` (for example `.cb-root`, `.cb-dark`) are renamed to
+  `sentix-*`, with no alias. Update any host stylesheet selectors.
+- **Breaking for listeners:** the `authentication` stream event and the widget's `AuthenticationEvent` are removed.
+  An authentication change is now the built-in signal `sentix.auth`: listen with
+  `widget.onSignal("sentix.auth", ...)` (it also fires, with `origin: "widget"`, when you call `setAuth()`). The
+  server never sent the old event, so only code that listened to it needs to change.
+- **Types:** these flow fields can now be a function of the turn's context as well as a string: `message.hint`,
+  `ask.prompt` and `ask.input`, `attach.prompt` / `hint` / `skip.label`, `locate.prompt` / `hint`, `end.text` / `hint`,
+  and `authRequired.text` / `linkLabel`. Code that reads those fields from a `GuidedFlow` object (not just writes
+  them) must now handle a function. `EndNode` is generic (`EndNode<TAuthUser>`), and `GuidedServerConfig.strings`
+  may be a function.
+- Everything else is additive and optional; defaults keep the previous behaviour.
+
+### Added
+
+- **Signals.** One generic, one-way notification from the backend to the host page, with a name and a JSON payload
+  you define. A guided action returns `signals: [{ name, payload }]` and a tool returns `signals` in its output; the
+  widget delivers them as `SignalEvent` (`widget.on("SignalEvent", ...)` or the typed `widget.onSignal(name, ...)`,
+  with your own names declared in `SignalMap`). Names starting with `sentix.` are built-ins the widget applies only
+  when listed in `features.signals.builtIn` (`sentix.locale` switches the language of later turns, `sentix.auth`
+  signs the user out; a server can never sign a user in). A listener can `preventDefault()` to skip a built-in.
+  Limits: names `[a-z][a-z0-9._:-]{0,63}`, payload plain JSON up to 4 KiB and 5 levels, at most 10 per result; a bad
+  signal is dropped and logged. The server now sends `sentix.auth { isAuth: false }` when `verifyAuth` rejects a
+  token the client presented.
+- **`LinkEvent`.** Fires when the visitor clicks a link the bot shows, before the browser follows it. Call
+  `preventDefault()` to route the link through your own router (single-page apps) instead of a full page load.
+  Synchronous; not fired for modifier-key or non-primary clicks.
+- **Pictures and video (`media` block).** A guided `message` node (or an action's result) takes
+  `media: [{ type: "image" | "video", url, caption?, poster?, fallback? }]` (an array or a function of the turn); a
+  tool returns a `media` block as its `ui` output. Addresses must be `https` without credentials, at most 10 per
+  node; a bad block is replaced by its `fallback` text and logged, and static media is checked at startup. The web
+  widget shows pictures lazily with a larger view, video files with controls and no autoplay, and YouTube / Vimeo
+  players that are created only after a tap, built by the widget from the video id (the flow's address is never put
+  in the frame) in a sandboxed frame. Add your own video services with `media.providers` (accepted only on the
+  provider's own hosts) and limit where media may load from with `media.allowedHosts`. WhatsApp sends an image
+  message, a video message for `.mp4` / `.3gp`, a text link for any other video address, and the caption with the
+  link as text if Meta refuses the file; `whatsapp.renderMedia` lets you send it yourself.
+- **Guided localisation hooks (no catalogs are shipped).** `strings` can be a function called every turn
+  (`({ locale, authUser, conversationId }) => Partial<GuidedStrings>`); every piece of flow text can be a function of
+  the turn's context; `commands` adds your own "back to the start" phrases; `describeIssue` words the message of an answer that broke its question's own rules (a minimum length, a pattern, a file limit, ...) in your language, from the issue's stable `code` and its `limit`; `greetings` adds greetings in any
+  language (Hindi, Punjabi and Arabic ones are built in). On WhatsApp, `resolveLocale(phone)` gives the turn a
+  language and `words(context)` translates the channel's own words (list button, "Reply with a number.", skip / ok /
+  cancel, file and form instructions); a reply is read against the translated word and the English one.
+- **Guides:** embedding the widget in any kind of app (plain HTML, CMS, single-page apps, micro-frontends), a
+  multi-tenant backend, localising a guided flow, and pictures and video. They replace two integration guides that
+  were specific to one application.
+
+### Fixed
+
+- **Free-text matching in non-Latin scripts.** The matcher removed every combining mark, which is right for accents on
+  Latin letters but deleted vowel signs and the virama in Devanagari, Gurmukhi, Bengali, Tamil, Arabic and similar
+  scripts: a Hindi greeting became a different word and distinct words compared equal. Accents are now folded only on
+  Latin, Greek and Cyrillic letters, text is recomposed to NFC, zero-width joiners no longer split words, and the
+  English plural rule applies to Latin words only. Latin behaviour is unchanged.
+
+### Changed
+
+- The dev sandbox (`npm run dev` fixtures) uses a neutral multi-tenant example (`window.__chatbot.setAuth({ tenantId: "tenant-1" })`).
+- Tests render components for real with a small fake DOM (`apps/ui/src/test-dom.ts`), still with no DOM dependency.
+
 ## 0.1.0 — 2026-12-26
 
 Upgrade notes:

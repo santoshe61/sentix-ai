@@ -290,3 +290,65 @@ test("validateFlow: an ask default that fails the input's own rules is reported"
   (flow.nodes["ask-name"] as { input: { defaultValue: string } }).input.defaultValue = "560001";
   assert.deepEqual(collectFlowProblems(flow), []);
 });
+
+test("validateFlow: a hint may be a function of the turn's context on message, end, attach and locate nodes", () => {
+  const hint = (ctx: { locale?: string }) => (ctx.locale === "hi" ? "संकेत" : "Hint");
+  const flow: GuidedFlow = {
+    start: "start",
+    onUnmatched: "start",
+    nodes: {
+      start: {
+        kind: "message",
+        text: "Hi",
+        hint,
+        options: [
+          { label: "Photos", value: "photos", next: "photos" },
+          { label: "Place", value: "place", next: "place" },
+          { label: "Bye", value: "bye", next: "bye" },
+        ],
+      },
+      photos: { kind: "attach", prompt: "Photos", hint, accept: "image", onFiles: async () => ({ next: "start" }) },
+      place: { kind: "locate", prompt: "Where?", hint, save: "place", next: "start" },
+      bye: { kind: "end", text: "Bye", hint },
+    },
+  };
+  assert.deepEqual(collectFlowProblems(flow), []);
+  assert.doesNotThrow(() => validateFlow(flow));
+});
+
+test("validateFlow: a hint that is neither a string nor a function is still refused, and the message says so", () => {
+  const flow = goodFlow();
+  (flow.nodes["billing"] as { hint?: unknown }).hint = 5;
+  const problems = collectFlowProblems(flow);
+  assert.ok(problems.some((p) => p.includes('"billing"') && p.includes("hint must be a string or a function")));
+});
+
+test("validateFlow: every Localizable field may be a function (the whole flow loads at boot)", () => {
+  const text = (): string => "x";
+  const flow: GuidedFlow = {
+    start: "start",
+    onUnmatched: "start",
+    authRequired: { text, linkLabel: text, linkUrl: "/login" },
+    nodes: {
+      start: {
+        kind: "message",
+        text,
+        hint: text,
+        media: async () => [],
+        options: [
+          { label: "a", value: "a", next: "photos" },
+          { label: "b", value: "b", next: "name" },
+          { label: "c", value: "c", next: "place" },
+          { label: "d", value: "d", next: "bye" },
+          { label: "e", value: "e", next: "orders" },
+        ],
+      },
+      photos: { kind: "attach", prompt: text, hint: text, accept: "image", skip: { label: text, next: "start" }, onFiles: async () => ({ next: "start" }) },
+      name: { kind: "ask", prompt: text, input: async () => ({}), save: "n", next: "start" },
+      place: { kind: "locate", prompt: text, hint: text, save: "p", next: "start" },
+      orders: { kind: "message", requiresAuth: true, text: "Orders", options: [{ label: "Home", value: "h", next: "start" }] },
+      bye: { kind: "end", text, hint: text },
+    },
+  };
+  assert.deepEqual(collectFlowProblems(flow), []);
+});

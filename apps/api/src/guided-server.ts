@@ -128,6 +128,7 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
     stringsResolver,
     greetings: config.greetings,
     commands: config.commands,
+    describeIssue: config.describeIssue,
     matchIntent: config.matchIntent ?? createBuiltinMatcher(),
     conversationTtlSeconds: ttl,
     onStep: (step) => events.emit("guidedStep", step),
