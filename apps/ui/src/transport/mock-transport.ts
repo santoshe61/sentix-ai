@@ -52,7 +52,7 @@ export class MockTransport implements Transport {
 
     // Wraps every emit with the envelope fields a real transport would attach (conversationId,
     // turnId, turnSequence, timestamp) so onEvent's shape is identical to the real thing —
-    // ChatbotWidgetImpl never needs to know it's talking to a mock.
+    // SentixWidgetImpl never needs to know it's talking to a mock.
     let sequence = 0;
     const emit = (event: ChatEvent): void => {
       if (signal.aborted) return;

@@ -238,7 +238,8 @@ export function FormCard({ block, answer, locked, primaryColor, strings, onSubmi
       <div class="sentix-form-control">
         <input
           class="sentix-card-input"
-          type={htmlType}
+          // Same Preact 11 typing note as in MessageItem.tsx: the value is already a native input type.
+          type={htmlType as "text"}
           value={stringValue}
           placeholder={input.placeholder}
           min={rules.min}

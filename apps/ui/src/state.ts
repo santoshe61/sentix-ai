@@ -34,7 +34,7 @@ export interface WidgetState {
   /** Floating-mode popup visibility. Meaningless in embedded mode (always effectively open). */
   windowOpen: boolean;
   mode: "floating" | "embedded";
-  /** A layerable overlay, not a third `mode` value — see `enterFullscreen` on `ChatbotWidget`. */
+  /** A layerable overlay, not a third `mode` value — see `enterFullscreen` on `SentixWidget`. */
   fullscreen: boolean;
   agentIdentity: { name: string; avatar?: string; type: "bot" | "human" };
   agentState?: { label: string; icon?: string };
@@ -56,16 +56,18 @@ export interface WidgetState {
    *  `requestEndConversationFromUi()`, cleared by either confirming (which then calls the real
    *  `endConversation()`) or cancelling. Never set by the public `endConversation()` API itself
    *  — a host page calling that programmatically has already decided, it doesn't get
-   *  re-confirmed. See `features.confirmEndChat` on `ChatbotConfigOptions`. */
+   *  re-confirmed. See `features.confirmBeforeEndingChat` on `SentixConfigOptions`. */
   confirmingEndChat: boolean;
+  /** True while the "Hide popup / End chat" choice, opened by the header's close button, shows. */
+  closePrompting: boolean;
   /**
    * The server-authoritative input-length limit (`GuardrailsConfig.executionLimits.
    * maxUserInputTokens`), fetched once via `transport/handshake-client.ts`'s `fetchHandshake` —
-   * not a `ChatbotConfigOptions` field, deliberately: duplicating this in widget config would
+   * not a `SentixConfigOptions` field, deliberately: duplicating this in widget config would
    * risk silently drifting out of sync with what the backend actually enforces. Starts at
    * `FALLBACK_HANDSHAKE_INFO.maxUserInputTokens` (the same conservative default the backend
    * itself falls back to) and is updated once the handshake resolves — see
-   * `ChatbotWidgetImpl`'s constructor. Session-level, not per-conversation: unlike the rest of
+   * `SentixWidgetImpl`'s constructor. Session-level, not per-conversation: unlike the rest of
    * this state, `resetConversation()` carries this value forward rather than resetting it —
    * there's no reason to re-fetch it just because the conversation restarted.
    */
@@ -180,6 +182,7 @@ export function createInitialState(
     ended: false,
     ratingSubmitted: false,
     confirmingEndChat: false,
+    closePrompting: false,
     maxUserInputTokens,
   };
 }

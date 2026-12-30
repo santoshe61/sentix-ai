@@ -1,10 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { ChatEvent, ChatStreamMessage, ChatTurnRequest, FormBlock } from "@sentix-ai/protocol";
-import type { ChatbotConfigOptions } from "@sentix-ai/types";
+import type { SentixConfigOptions } from "@sentix-ai/types";
 import type { Transport } from "./transport/types.js";
 import { hasPendingForm } from "./state.js";
-import { ChatbotWidgetImpl, buildConstraintsFor, formEventTypeFor } from "./widget.js";
+import { SentixWidgetImpl, buildConstraintsFor, formEventTypeFor } from "./widget.js";
 
 /**
  * Widget-side behaviour of a `form` question: what is sent for each way it can be answered (the
@@ -28,9 +28,9 @@ class FakeTransport implements Transport {
   }
 }
 
-function makeWidget(configOverrides: Partial<ChatbotConfigOptions> = {}): { widget: ChatbotWidgetImpl; transport: FakeTransport } {
+function makeWidget(configOverrides: Partial<SentixConfigOptions> = {}): { widget: SentixWidgetImpl; transport: FakeTransport } {
   const transport = new FakeTransport();
-  const widget = new ChatbotWidgetImpl(
+  const widget = new SentixWidgetImpl(
     { identity: { name: "Bot" }, connection: { apiUrl: "http://localhost" }, appearance: { autoInit: false, mount: false }, ...configOverrides },
     transport,
   );
@@ -47,7 +47,7 @@ const BOOKING: FormBlock = {
 };
 
 /** Shows a `form` the way a `ui` event would, and returns its transcript item id. */
-function showForm(widget: ChatbotWidgetImpl, transport: FakeTransport, block: FormBlock = BOOKING): string {
+function showForm(widget: SentixWidgetImpl, transport: FakeTransport, block: FormBlock = BOOKING): string {
   widget.submitUserText("book me in");
   const turnId = transport.calls[transport.calls.length - 1].turnId;
   transport.emit(turnId, { type: "ui", block });
@@ -76,7 +76,7 @@ describe("form — mapping helpers", () => {
   });
 });
 
-describe("ChatbotWidgetImpl — answering a form", () => {
+describe("SentixWidgetImpl — answering a form", () => {
   it("sends the answers as message.form, marked as an answer, with a short note as the text", async () => {
     const { widget, transport } = makeWidget();
     const id = showForm(widget, transport);
@@ -123,7 +123,7 @@ describe("ChatbotWidgetImpl — answering a form", () => {
   });
 });
 
-describe("ChatbotWidgetImpl — FormEvent for a form", () => {
+describe("SentixWidgetImpl — FormEvent for a form", () => {
   it("fires 'asked' when the card appears, with type 'form'", () => {
     const { widget, transport } = makeWidget();
     const asked: unknown[] = [];

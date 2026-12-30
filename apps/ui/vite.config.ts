@@ -26,8 +26,8 @@ export default defineConfig({
     // have to account for individually.
     lib: {
       entry: "src/index.ts",
-      name: "Chatbot",
-      fileName: () => "chatbot.js",
+      name: "SentixAI",
+      fileName: () => "sentix.js",
       formats: ["iife"],
     },
   },

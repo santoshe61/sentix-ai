@@ -1,7 +1,7 @@
 import { h, render } from "preact";
 import type {
-  ChatbotConfigOptions,
-  ChatbotWidget,
+  SentixConfigOptions,
+  SentixWidget,
   FormAnswerType,
   FormFieldConstraints,
   SignalMap,
@@ -62,7 +62,7 @@ type AnsweredFormEvent = Extract<WidgetEventMap["FormEvent"], { stage: "answered
 const DEFAULT_RETAIN_ORIGINALS_MAX_BYTES = 25 * 1024 * 1024;
 
 /**
- * Concrete `ChatbotWidget` implementation — one instance per `new Chatbot(configOptions)` call
+ * Concrete `SentixWidget` implementation — one instance per `new SentixAI(configOptions)` call
  * (see the design doc → "## frontend"). Owns the widget's `WidgetStore` (render state),
  * `WidgetEventBus` (the host page's `on`/`off`/`emit` surface), and the `Transport` that sends
  * turns and streams back events. Preact components under `ui/` are pure renderers of
@@ -78,8 +78,8 @@ const DEFAULT_RETAIN_ORIGINALS_MAX_BYTES = 25 * 1024 * 1024;
  * page (`dev-main.ts`) passes `MockTransport` explicitly. An explicit `transport` constructor
  * arg (used by tests, and available to any caller) always wins.
  */
-export class ChatbotWidgetImpl implements ChatbotWidget {
-  private config: ChatbotConfigOptions;
+export class SentixWidgetImpl implements SentixWidget {
+  private config: SentixConfigOptions;
   readonly store: WidgetStore;
   private readonly eventBus = new WidgetEventBus();
   private readonly transport: Transport;
@@ -119,7 +119,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
 
   /** Messages queued by `sendMessage(msg, false)` — deferred, not sent immediately, and folded
    *  into the *next* real turn's content instead (see `sendMessage`'s doc comment on
-   *  `ChatbotWidget`). Held here rather than in `WidgetState` because it's outbound orchestration
+   *  `SentixWidget`). Held here rather than in `WidgetState` because it's outbound orchestration
    *  state, not something any component renders. */
   private deferredOutbox: string[] = [];
 
@@ -137,7 +137,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
 
   /** Flips true the first time a `text` event arrives with `.signed` set — the widget's only
    *  signal that the backend is actually running in client-held-history mode (nothing in
-   *  `ChatbotConfigOptions` says so, since `storageAdaptor` is a backend-only concern). Until
+   *  `SentixConfigOptions` says so, since `storageAdaptor` is a backend-only concern). Until
    *  this is true, `clientHeldTranscript` keeps quietly accumulating user entries but `runTurn`
    *  never sends them — a server-held backend has no use for a resent transcript at all (see
    *  `ChatTurnRequest.transcriptSoFar`'s doc comment: "the client sends a reference, not the
@@ -158,6 +158,9 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
   /** The conversation id the guided "start" turn (`features.startOnOpen`) was already sent for,
    *  so reopening the window never sends it twice for the same conversation. */
   private startSentFor: string | null = null;
+
+  /** Pending auto-hide of the popup after a chat ended (`features.closeDelayAfterEnd`). */
+  private autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Ids of the `ui_block`s whose answer is being processed right now (listeners are awaited
    *  before anything is sent), so a second tap on Submit cannot answer the same question twice. */
@@ -190,14 +193,14 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     const message =
       this.config.i18n?.strings?.configErrorMessage ??
       "This chat isn't set up yet. Please contact the site owner.";
-    console.error("[chatbot] connection.apiUrl is empty: the widget has nothing to talk to. Set connection.apiUrl.");
+    console.error("[sentix] connection.apiUrl is empty: the widget has nothing to talk to. Set connection.apiUrl.");
     this.store.setState((s) => ({
       composerLocked: true,
       transcript: [...s.transcript, { id: generateId(), kind: "error", message, retryable: false }],
     }));
   }
 
-  constructor(configOptions: ChatbotConfigOptions, transport?: Transport) {
+  constructor(configOptions: SentixConfigOptions, transport?: Transport) {
     this.config = mergeConfig(DEFAULT_CONFIG, configOptions);
     this.misconfigured = !transport && !this.config.connection.apiUrl;
     // Evaluated after merging, not as a default parameter value, specifically so the choice can
@@ -229,7 +232,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     this.applyConfigurationNotice();
 
     if (this.config.appearance.autoInit !== false) {
-      // Deferred to a microtask: lets a host page finish constructing `new Chatbot(...)` and
+      // Deferred to a microtask: lets a host page finish constructing `new SentixAI(...)` and
       // attach `on()` listeners before any render/mount side effect fires, so the very first
       // widget event is never missed by a listener the host was still in the middle of adding.
       queueMicrotask(() => this.init());
@@ -240,7 +243,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
   // Lifecycle
   // ---------------------------------------------------------------------------------------
 
-  init(configOverride?: Partial<ChatbotConfigOptions>): void {
+  init(configOverride?: Partial<SentixConfigOptions>): void {
     if (configOverride) {
       this.config = mergeConfig(this.config, configOverride);
     }
@@ -258,7 +261,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
       this.destroy();
     }
     const container = document.createElement("div");
-    container.className = "chatbot-widget-root";
+    container.className = "sentix-widget-root";
     // Fills whatever it's mounted into. In floating mode this is inert — the launcher/popup are
     // position: fixed and escape this box entirely, and document.body has no defined height for
     // a 100% child to resolve against anyway. In embedded mode it's load-bearing: without it,
@@ -270,7 +273,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     container.style.height = "100%";
     const target = selector === "body" ? document.body : document.querySelector(selector);
     if (!target) {
-      throw new Error(`ChatbotWidget.mount: no element matches selector "${selector}"`);
+      throw new Error(`SentixWidget.mount: no element matches selector "${selector}"`);
     }
     target.appendChild(container);
     this.container = container;
@@ -302,6 +305,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     // streaming into a destroyed component tree is exactly the "duplicate/zombie widget" failure
     // mode `destroy()` exists to prevent (see the design doc → "## Method surface").
     this.abortInFlightTurns();
+    this.cancelAutoClose();
     this.abortControllers.clear();
     this.originalAttachments.clear();
     // Clear host-registered on() listeners too — otherwise a destroy()+mount() cycle (an SPA
@@ -323,7 +327,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
   }
 
   /** Embedded mode mounts into whatever selector the customer configured (there isn't one in
-   *  `ChatbotConfigOptions` yet beyond the implicit "floating → body" default) — floating mode
+   *  `SentixConfigOptions` yet beyond the implicit "floating → body" default) — floating mode
    *  always mounts to `body` since it's a fixed-position overlay, not inline content. */
   private defaultMountSelector(): string {
     return "body";
@@ -339,7 +343,9 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
   }
 
   closeWindow(): void {
-    this.store.setState({ windowOpen: false });
+    this.cancelAutoClose();
+    // Leaves fullscreen too: that overlay renders whether or not the popup is open.
+    this.store.setState({ windowOpen: false, closePrompting: false, fullscreen: false });
   }
 
   toggleWindow(): void {
@@ -414,24 +420,67 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     // conversation close". A second close signal (any of its three sources) is a no-op.
     if (state.ended) return;
     this.abortInFlightTurns();
-    this.store.setState({ ended: true, composerLocked: true, activeTurnId: null, confirmingEndChat: false });
+    this.store.setState({ ended: true, composerLocked: true, activeTurnId: null, confirmingEndChat: false, closePrompting: false });
+    // With no rating prompt there is nothing left to wait for, so the hide countdown starts now;
+    // with one, it starts when the rating is submitted (see `submitRating`).
+    if (this.config.features?.rating === false) this.scheduleAutoClose();
   }
 
   /**
-   * What the header's "end chat" icon calls — distinct from the public `endConversation()` API.
-   * A host page calling `endConversation()` programmatically has already decided; an end user
-   * clicking a button in the UI hasn't confirmed anything yet, so this is where
-   * `features.confirmEndChat` (default `true`) gets applied: show the warning overlay and let
-   * `confirmEndConversationFromUi()`/`cancelEndConversationFromUi()` decide from there. When
-   * `confirmEndChat` is `false`, skips straight to `endConversation()`.
+   * Starts the `features.closeDelayAfterEnd` countdown after which the floating popup hides itself
+   * once a chat has ended. Does nothing in embedded mode (the widget is part of the page, there is
+   * no popup to hide) or when the delay is negative.
+   */
+  private scheduleAutoClose(): void {
+    this.cancelAutoClose();
+    const seconds = this.config.features?.closeDelayAfterEnd ?? 3;
+    if (seconds < 0 || this.store.getState().mode !== "floating") return;
+    this.autoCloseTimer = setTimeout(() => {
+      this.autoCloseTimer = null;
+      this.closeWindow();
+    }, seconds * 1000);
+  }
+
+  /** Stops a pending auto-hide, e.g. because the visitor hid or reopened the window themselves. */
+  private cancelAutoClose(): void {
+    if (this.autoCloseTimer === null) return;
+    clearTimeout(this.autoCloseTimer);
+    this.autoCloseTimer = null;
+  }
+
+  /**
+   * What the header's close (X) button calls. With `features.showEndChatOnClose` (default `true`)
+   * and a chat still running, it opens the "Hide popup / End chat" choice; otherwise it only hides
+   * the popup. Embedded mode has no popup to hide, so there the choice is only offered when it
+   * can end the chat.
+   */
+  requestCloseFromUi(): void {
+    const state = this.store.getState();
+    if (state.ended || this.config.features?.showEndChatOnClose === false) {
+      if (state.mode === "floating") this.closeWindow();
+      return;
+    }
+    this.store.setState({ closePrompting: true });
+  }
+
+  /** The visitor dismissed the close choice (Escape or a click outside it). */
+  cancelCloseFromUi(): void {
+    this.store.setState({ closePrompting: false });
+  }
+
+  /**
+   * What "End chat" calls — distinct from the public `endConversation()` API. A host page calling
+   * `endConversation()` has already decided; a visitor has not confirmed anything yet, so this is
+   * where `features.confirmBeforeEndingChat` (default `false`) applies: show the "keep chatting or end chat" prompt and let
+   * `confirmEndConversationFromUi()`/`cancelEndConversationFromUi()` decide from there.
    */
   requestEndConversationFromUi(): void {
     if (this.store.getState().ended) return;
-    if (this.config.features?.confirmEndChat === false) {
+    if (this.config.features?.confirmBeforeEndingChat !== true) {
       this.endConversation();
       return;
     }
-    this.store.setState({ confirmingEndChat: true });
+    this.store.setState({ confirmingEndChat: true, closePrompting: false });
   }
 
   /** User confirmed the "end chat" warning — actually ends the conversation. */
@@ -445,6 +494,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
   }
 
   resetConversation(): void {
+    this.cancelAutoClose();
     this.abortInFlightTurns();
     this.abortControllers.clear();
     this.turnMeta.clear();
@@ -458,7 +508,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     this.nextUserSequence = 0;
     const state = this.store.getState();
     // "Issues a new conversationId ... resets agent identity/state to config defaults. Does
-    // not touch auth." — per ChatbotWidget.resetConversation's doc comment. isAuth is
+    // not touch auth." — per SentixWidget.resetConversation's doc comment. isAuth is
     // deliberately carried over from the current state, everything else is fresh.
     const fresh = createInitialState(
       generateId(),
@@ -557,7 +607,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     const data = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
     if (name === SIGNAL_LOCALE) {
       if (!isLocaleTag(data.locale)) {
-        console.warn("[chatbot] ignored a sentix.locale signal without a valid locale");
+        console.warn("[sentix] ignored a sentix.locale signal without a valid locale");
         return;
       }
       this.config = mergeConfig(this.config, { i18n: { locale: data.locale } });
@@ -573,7 +623,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
   setAgentIdentity(identity: { name: string; avatar?: string; type: "bot" | "human" }): void {
     this.store.setState({ agentIdentity: identity });
     // Explicitly called out as the canonical example of a `sendMessage(msg, null)`-style system
-    // notice in ChatbotWidget's own doc comment — surface it the same way here.
+    // notice in SentixWidget's own doc comment — surface it the same way here.
     this.pushTranscriptItem({
       id: generateId(),
       kind: "system_notice",
@@ -606,7 +656,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
   }
 
   /** Called by `Composer` when the end user submits the text box. Not part of the public
-   *  `ChatbotWidget` interface (host pages use `sendMessage`) — this is the internal path for
+   *  `SentixWidget` interface (host pages use `sendMessage`) — this is the internal path for
    *  what the person actually typed.
    * @param files - The composer itself never supplies this anymore (it carries no standing
    *   attachment affordance — see the design doc → "## Attachments"); kept as an
@@ -676,7 +726,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
             place = payload.location;
             value = place;
           } else {
-            console.warn("[chatbot] a \"FormEvent\" listener replaced the location with one that is not valid; the user's own place is used.");
+            console.warn("[sentix] a \"FormEvent\" listener replaced the location with one that is not valid; the user's own place is used.");
           }
         }
       } else if (item.block.kind === "form") {
@@ -698,7 +748,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
             answers = payload.form;
             value = answers;
           } else {
-            console.warn("[chatbot] a \"FormEvent\" listener replaced the form answers with ones that fail the form's rules; the user's own answers are used.");
+            console.warn("[sentix] a \"FormEvent\" listener replaced the form answers with ones that fail the form's rules; the user's own answers are used.");
           }
         }
       } else if (formType && item.block.kind !== "attachment_request") {
@@ -718,7 +768,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
             value = payload.value;
             displayText = displayTextFor(item.block, payload.value);
           } else {
-            console.warn(`[chatbot] a "FormEvent" listener changed the answer to one that fails the question's rules (${issue.message}); the user's own answer is used.`);
+            console.warn(`[sentix] a "FormEvent" listener changed the answer to one that fails the question's rules (${issue.message}); the user's own answer is used.`);
           }
         }
       }
@@ -800,7 +850,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
     if (replaced === files || !Array.isArray(replaced) || !replaced.every((f) => f instanceof Blob)) return files;
     const issue = validateAnswer(item.block, replaced);
     if (issue !== null) {
-      console.warn(`[chatbot] a "FormEvent" listener replaced the files with ones that fail the request's rules (${issue.message}); the user's own files are used.`);
+      console.warn(`[sentix] a "FormEvent" listener replaced the files with ones that fail the request's rules (${issue.message}); the user's own files are used.`);
       return files;
     }
     return replaced;
@@ -1114,7 +1164,7 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
         // A malformed signal is dropped (same limits the server enforces), never delivered.
         const problem = signalProblem(event.name, event.payload);
         if (problem !== null) {
-          console.warn(`[chatbot] ignored a malformed signal: ${problem}`);
+          console.warn(`[sentix] ignored a malformed signal: ${problem}`);
           break;
         }
         this.dispatchSignal(event.name, event.payload, "server");
@@ -1213,13 +1263,14 @@ export class ChatbotWidgetImpl implements ChatbotWidget {
   }
 
   /** Called by `Rating` once the user submits a score (+ optional feedback). Not part of the
-   *  public `ChatbotWidget` interface — rating has no dedicated framework storage
+   *  public `SentixWidget` interface — rating has no dedicated framework storage
    *  (the design doc → "## Rating & conversation close": "event-only, confirmed, no
    *  framework storage"), it only ever becomes a `RatingEvent` for the host page to listen to. */
   submitRating(score: 1 | 2 | 3 | 4 | 5, feedback?: string): void {
     if (this.store.getState().ratingSubmitted) return;
     this.store.setState({ ratingSubmitted: true });
     this.eventBus.emit("RatingEvent", { score, feedback });
+    this.scheduleAutoClose();
   }
 
   /**

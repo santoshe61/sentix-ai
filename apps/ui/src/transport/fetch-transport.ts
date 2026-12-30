@@ -16,7 +16,7 @@ const RESUME_POLL_INTERVAL_MS = 2000;
 const MAX_RESUME_ATTEMPTS = 60;
 
 /**
- * The real Phase 4/5 transport, talking to `createChatbotServer()`'s Mounted hosting adapter
+ * The real Phase 4/5 transport, talking to `createSentixServer()`'s Mounted hosting adapter
  * (`apps/api/src/hosting/mounted-adapter.ts`) over its native Web channel
  * (`apps/api/src/channel/web-channel.ts`). `POST {apiUrl}/chat` returns a **streamed** response
  * body framed as `data: <json>\n\n` per event — borrowed SSE framing, not the real
@@ -36,7 +36,7 @@ export class FetchTransport implements Transport {
   /**
    * @param apiUrl - Base URL of the customer's mounted backend, e.g.
    *   `"https://api.example.com"` — `sendTurn` posts to `${apiUrl}/chat`. No trailing slash
-   *   handling beyond a simple strip, since `ChatbotConfigOptions.connection.apiUrl` is
+   *   handling beyond a simple strip, since `SentixConfigOptions.connection.apiUrl` is
    *   documented as a plain base URL (the design doc → "## frontend").
    * @param resumePollIntervalMs - Overrides `RESUME_POLL_INTERVAL_MS` — exists so tests can
    *   avoid a real multi-second wait per poll; production callers should leave this at its

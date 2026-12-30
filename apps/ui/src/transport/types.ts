@@ -1,7 +1,7 @@
 import type { ChatStreamMessage, ChatTurnRequest } from "@sentix-ai/protocol";
 
 /**
- * What `ChatbotWidgetImpl` needs from a transport, independent of how a turn's events actually
+ * What `SentixWidgetImpl` needs from a transport, independent of how a turn's events actually
  * arrive. Phase 3 ships exactly one implementation (`MockTransport`); Phase 4/5's real
  * SSE/WebSocket transport implements this same interface, so no component in `src/ui/` or
  * `widget.ts` changes when the mock is swapped for the real thing — see
@@ -11,7 +11,7 @@ import type { ChatStreamMessage, ChatTurnRequest } from "@sentix-ai/protocol";
 export interface Transport {
   /**
    * Sends one turn and streams back its events as they occur.
-   * @param request - The turn request, already assembled by `ChatbotWidgetImpl` (conversationId,
+   * @param request - The turn request, already assembled by `SentixWidgetImpl` (conversationId,
    *   turnId, message, locale, token — see `ChatTurnRequest`). Its own `attachments` field (if
    *   present) is metadata only — the matching raw bytes are `attachmentFiles` below.
    * @param onEvent - Invoked once per `ChatStreamMessage` as it arrives, in order. The final

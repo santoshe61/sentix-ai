@@ -1,9 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { ChatEvent, ChatStreamMessage, ChatTurnRequest } from "@sentix-ai/protocol";
-import type { ChatbotConfigOptions } from "@sentix-ai/types";
+import type { SentixConfigOptions } from "@sentix-ai/types";
 import type { Transport } from "./transport/types.js";
-import { ChatbotWidgetImpl } from "./widget.js";
+import { SentixWidgetImpl } from "./widget.js";
 
 /**
  * `SignalEvent`: the one generic notification channel from the backend (or the widget itself) to
@@ -28,29 +28,29 @@ class FakeTransport implements Transport {
   }
 }
 
-function makeWidget(builtIn?: string[] | true, locale = "en"): { widget: ChatbotWidgetImpl; transport: FakeTransport } {
+function makeWidget(builtIn?: string[] | true, locale = "en"): { widget: SentixWidgetImpl; transport: FakeTransport } {
   const transport = new FakeTransport();
-  const widget = new ChatbotWidgetImpl(
+  const widget = new SentixWidgetImpl(
     {
       identity: { name: "Bot" },
       connection: { apiUrl: "http://localhost" },
       appearance: { autoInit: false, mount: false },
       i18n: { locale },
       ...(builtIn === undefined ? {} : { features: { signals: { builtIn } } }),
-    } as ChatbotConfigOptions,
+    } as SentixConfigOptions,
     transport,
   );
   return { widget, transport };
 }
 
 /** Starts a turn so a signal can arrive on it, and returns the request the widget sent. */
-function startTurn(widget: ChatbotWidgetImpl, transport: FakeTransport): ChatTurnRequest {
+function startTurn(widget: SentixWidgetImpl, transport: FakeTransport): ChatTurnRequest {
   widget.submitUserText("hello");
   return transport.calls[transport.calls.length - 1];
 }
 
 /** What the next turn's request carries (the observable result of a built-in being applied). */
-function nextRequest(widget: ChatbotWidgetImpl, transport: FakeTransport): ChatTurnRequest {
+function nextRequest(widget: SentixWidgetImpl, transport: FakeTransport): ChatTurnRequest {
   widget.submitUserText("again");
   return transport.calls[transport.calls.length - 1];
 }

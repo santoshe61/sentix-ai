@@ -23,6 +23,7 @@ import { optimizeAttachment, type OptimizedAttachment } from "../attachment-opti
 import { combineImages, describeCombineFailure } from "../combine-images.js";
 import { safeLinkUrl } from "../link-url.js";
 import { ChatBubbleIcon, CheckIcon, CloseIcon, DownloadIcon } from "./icons.js";
+import { toImageSrc } from "./strings.js";
 import { FormattedText, InlineText } from "./FormattedText.js";
 import { CardHint } from "./CardHint.js";
 import { SelectCard } from "./SelectInput.js";
@@ -38,7 +39,7 @@ interface MessageItemProps {
    *   already reviewed and client-optimized files the user picked. */
   onAnswerBlock: (itemId: string, value: unknown, displayText: string, files?: OptimizedAttachment[]) => void | Promise<void>;
   /** Called by an `attachment_request` card on Send, before anything is done to the files: lets
-   *  the host's `FormEvent` listeners change them (see `ChatbotWidgetImpl.reviewFiles`). Resolves
+   *  the host's `FormEvent` listeners change them (see `SentixWidgetImpl.reviewFiles`). Resolves
    *  to the files to carry on with. When missing, the files go on unchanged. */
   onReviewFiles?: (itemId: string, files: File[]) => Promise<File[]>;
   /** A bot link was clicked; return `true` to stop the browser following it (`LinkEvent`). */
@@ -72,7 +73,7 @@ export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, 
 
     case "user_text":
       return (
-        <div class="sentix-row sentix-row-end">
+        <div class="sentix-row sentix-row-end sentix-row-user">
           <div class="sentix-bubble sentix-bubble-user" style={{ background: primaryColor }}>
             <FormattedText text={item.content} />
           </div>
@@ -138,11 +139,13 @@ export function MessageItem({ item, agentIdentity, primaryColor, onAnswerBlock, 
   }
 }
 
-function AgentAvatar({ agentIdentity, primaryColor }: { agentIdentity: WidgetState["agentIdentity"]; primaryColor: string }) {
+/** The bot's picture: `identity.avatar` (an address or inline SVG), else the built-in mark. */
+export function AgentAvatar({ agentIdentity, primaryColor }: { agentIdentity: WidgetState["agentIdentity"]; primaryColor: string }) {
+  const avatarSrc = toImageSrc(agentIdentity.avatar);
   return (
     <div class="sentix-avatar" style={{ background: `color-mix(in oklch, ${primaryColor} 14%, white)` }}>
-      {agentIdentity.avatar ? (
-        <img src={agentIdentity.avatar} alt="" width={18} height={18} style={{ borderRadius: "50%" }} />
+      {avatarSrc ? (
+        <img src={avatarSrc} alt="" width={18} height={18} style={{ borderRadius: "50%", objectFit: "cover" }} />
       ) : (
         <ChatBubbleIcon size={13} color={primaryColor} />
       )}
@@ -520,7 +523,8 @@ function TextInputCard({
             <input
               ref={inputRef}
               class="sentix-card-input"
-              type={htmlInputType}
+              // Preact 11 types `type` as a union that ties other props to each value; the value is already limited to native input types above, so one representative literal satisfies it.
+              type={htmlInputType as "text"}
               inputMode={isMobile ? "numeric" : undefined}
               value={value}
               placeholder={placeholder}
@@ -701,7 +705,7 @@ function AttachmentCard({
   primaryColor: string;
   attachments?: AttachmentsFeatureConfig;
   /** Lets the host's `FormEvent` listeners change the picked files before anything is done to
-   *  them (see `ChatbotWidgetImpl.reviewFiles`). Resolves to the files to carry on with. */
+   *  them (see `SentixWidgetImpl.reviewFiles`). Resolves to the files to carry on with. */
   onReview?: (files: File[]) => Promise<File[]>;
   onSubmit: (files: OptimizedAttachment[]) => void;
 }) {

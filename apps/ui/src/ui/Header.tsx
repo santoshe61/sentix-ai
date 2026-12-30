@@ -1,47 +1,48 @@
 import { h } from "preact";
 import type { WidgetState } from "../state.js";
-import { ChatBubbleIcon, CloseIcon, CollapseIcon, EndChatIcon, ExpandIcon } from "./icons.js";
+import { ChatBubbleIcon, CloseIcon, CollapseIcon, ExpandIcon } from "./icons.js";
+import { toImageSrc, type Translate } from "./strings.js";
 
 interface HeaderProps {
   agentIdentity: WidgetState["agentIdentity"];
   agentState?: WidgetState["agentState"];
   agentDescription?: string;
   primaryColor: string;
-  mode: WidgetState["mode"];
   fullscreen: boolean;
-  ended: boolean;
+  /** False when the close button would do nothing (embedded mode with no chat left to end). */
+  showClose: boolean;
+  t: Translate;
   onEnterFullscreen: () => void;
   onExitFullscreen: () => void;
-  onCloseWindow: () => void;
-  onRequestEndConversation: () => void;
+  onRequestClose: () => void;
 }
 
 /**
- * Avatar + name/status + fullscreen/close/end-chat controls — matches the header block in
- * `design/phase1-wireframes/Main.dc.html`. `closeWindow` (hide the popup) and `endConversation`
- * (end the chat, trigger rating) are two separate buttons on purpose: they're documented as
- * distinct, non-overlapping actions (the design doc → "## Method surface"), never
- * collapsed into one "X" the way a naive `close()` would.
+ * Avatar + name/status + exactly two controls: maximize/restore and close. Close does not decide
+ * anything itself: `SentixWidgetImpl.requestCloseFromUi` either hides the popup or opens the
+ * "Hide popup / End chat" choice, depending on `features.showEndChatOnClose`. Every label is an
+ * `i18n.strings` key (see `strings.ts`).
  */
 export function Header({
   agentIdentity,
   agentState,
   agentDescription,
   primaryColor,
-  mode,
   fullscreen,
-  ended,
+  showClose,
+  t,
   onEnterFullscreen,
   onExitFullscreen,
-  onCloseWindow,
-  onRequestEndConversation,
+  onRequestClose,
 }: HeaderProps) {
-  const statusLabel = agentState?.label ?? agentDescription ?? "AI Assistant";
+  const statusLabel = agentState?.label ?? agentDescription ?? t("statusDefault");
+  const avatarSrc = toImageSrc(agentIdentity.avatar);
+  const fullscreenLabel = fullscreen ? t("restoreLabel") : t("maximizeLabel");
   return (
     <div class="sentix-header">
       <div class="sentix-header-avatar" style={{ background: `color-mix(in oklch, ${primaryColor} 14%, white)`, borderColor: `color-mix(in oklch, ${primaryColor} 35%, white)` }}>
-        {agentIdentity.avatar ? (
-          <img src={agentIdentity.avatar} alt="" width={22} height={22} style={{ borderRadius: "50%" }} />
+        {avatarSrc ? (
+          <img src={avatarSrc} alt="" width={22} height={22} style={{ borderRadius: "50%", objectFit: "cover" }} />
         ) : (
           <ChatBubbleIcon size={18} color={primaryColor} />
         )}
@@ -53,22 +54,11 @@ export function Header({
           <span>{statusLabel}</span>
         </div>
       </div>
-      {!ended && (
-        <button type="button" class="sentix-btn-ghost" title="End chat" aria-label="End chat" onClick={onRequestEndConversation}>
-          <EndChatIcon size={15} />
-        </button>
-      )}
-      <button
-        type="button"
-        class="sentix-btn-ghost"
-        title={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-        aria-label={fullscreen ? "Exit fullscreen" : "Enter fullscreen"}
-        onClick={fullscreen ? onExitFullscreen : onEnterFullscreen}
-      >
+      <button type="button" class="sentix-btn-ghost" title={fullscreenLabel} aria-label={fullscreenLabel} onClick={fullscreen ? onExitFullscreen : onEnterFullscreen}>
         {fullscreen ? <CollapseIcon /> : <ExpandIcon />}
       </button>
-      {mode === "floating" && (
-        <button type="button" class="sentix-btn-ghost" title="Close window" aria-label="Close window" onClick={onCloseWindow}>
+      {showClose && (
+        <button type="button" class="sentix-btn-ghost" title={t("closeLabel")} aria-label={t("closeLabel")} onClick={onRequestClose}>
           <CloseIcon />
         </button>
       )}
