@@ -38,7 +38,7 @@ uses a built-in mock model. Never commit keys.
 | Path | What it is |
 |---|---|
 | `apps/api` | The published package, `sentix-ai`: backend framework and guided mode |
-| `apps/ui` | The chat widget (Preact); folded into the package as `dist/chatbot.js` |
+| `apps/ui` | The chat widget (Preact); folded into the package as `dist/sentix.js` |
 | `packages/protocol`, `packages/types` | Shared contracts, bundled into `sentix-ai`, never published alone |
 | `skills/` | Generators for new storage adaptors, tools, channel adapters and guided flows |
 | `guides/`, `docs/` | How-tos and compliance docs |

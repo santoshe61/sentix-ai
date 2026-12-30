@@ -1,7 +1,7 @@
 /**
  * Dev-only, in-memory sample data for `dev-example-tools.ts`: it exists so the example tools
  * have something real to read and change when exercised through `dev-server.ts`, with no
- * database needed. Never imported by `createChatbotServer()` itself and never published (the
+ * database needed. Never imported by `createSentixServer()` itself and never published (the
  * same "dev-only" boundary `dev-server.ts` draws): a testing fixture, not a reference for how
  * to store data.
  *

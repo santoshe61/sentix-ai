@@ -1,18 +1,18 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import type { ChatbotServerConfig } from "@sentix-ai/types";
+import type { SentixServerConfig } from "@sentix-ai/types";
 
 /**
- * A customer's `chatbot.config.js` may export either a ready-built `ChatbotServerConfig`, or a
+ * A customer's `sentix.config.js` may export either a ready-built `SentixServerConfig`, or a
  * (possibly async) function that builds one — the function form exists for the same reason
- * `ChatbotServerConfig.ai.model` itself is a pre-constructed value rather than a `{provider,
+ * `SentixServerConfig.ai.model` itself is a pre-constructed value rather than a `{provider,
  * model}` pair (`backend-config.ts`'s own doc comment on `AiConfig.model`): sometimes building
  * the config needs to *do* something first (read a secret from a vault, ping a health check)
  * that a static object literal can't express.
  */
-export type ChatbotConfigModule =
-  | ChatbotServerConfig
-  | (() => ChatbotServerConfig | Promise<ChatbotServerConfig>);
+export type SentixConfigModule =
+  | SentixServerConfig
+  | (() => SentixServerConfig | Promise<SentixServerConfig>);
 
 /**
  * Resolves, imports, and (if it's a function) invokes the customer's config module for the
@@ -31,7 +31,7 @@ export type ChatbotConfigModule =
  *   function — a customer's first real signal that something's misconfigured should be legible,
  *   not a bare "Cannot find module" three frames deep in a stack trace.
  */
-export async function loadChatbotConfig(configPath: string): Promise<ChatbotServerConfig> {
+export async function loadSentixConfig(configPath: string): Promise<SentixServerConfig> {
   const resolvedPath = path.resolve(process.cwd(), configPath);
   const moduleUrl = pathToFileURL(resolvedPath).href;
 
@@ -40,19 +40,19 @@ export async function loadChatbotConfig(configPath: string): Promise<ChatbotServ
     imported = (await import(moduleUrl)) as Record<string, unknown>;
   } catch (caught) {
     throw new Error(
-      `Could not load chatbot config from "${resolvedPath}" (set via CHATBOT_CONFIG_PATH, ` +
-        `default "./chatbot.config.js"): ${caught instanceof Error ? caught.message : String(caught)}`,
+      `Could not load Sentix config from "${resolvedPath}" (set via SENTIX_CONFIG_PATH, ` +
+        `default "./sentix.config.js"): ${caught instanceof Error ? caught.message : String(caught)}`,
     );
   }
 
-  const exported = imported.default as ChatbotConfigModule | undefined;
+  const exported = imported.default as SentixConfigModule | undefined;
   if (exported === undefined) {
-    throw new Error(`"${resolvedPath}" has no default export — expected a ChatbotServerConfig object or a function returning one`);
+    throw new Error(`"${resolvedPath}" has no default export — expected a SentixServerConfig object or a function returning one`);
   }
 
   const config = typeof exported === "function" ? await exported() : exported;
   if (!config || typeof config !== "object") {
-    throw new Error(`"${resolvedPath}"'s default export resolved to a non-object — expected a ChatbotServerConfig`);
+    throw new Error(`"${resolvedPath}"'s default export resolved to a non-object — expected a SentixServerConfig`);
   }
   return config;
 }

@@ -1,4 +1,4 @@
-import type { ChatbotServerConfig } from "./backend-config.js";
+import type { SentixServerConfig } from "./backend-config.js";
 
 /**
  * One shape both Mounted (returns a request handler the customer wires into their own
@@ -7,5 +7,5 @@ import type { ChatbotServerConfig } from "./backend-config.js";
  * is a Phase 3/4 implementation choice, not fixed here — kept generic on purpose.
  */
 export interface HostingAdapter<THandler = unknown> {
-  createHandler(config: ChatbotServerConfig): THandler;
+  createHandler(config: SentixServerConfig): THandler;
 }

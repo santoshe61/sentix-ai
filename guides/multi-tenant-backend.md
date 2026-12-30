@@ -11,12 +11,12 @@ Nothing here is specific to an industry. The examples use neutral names (`tenant
 
 ## 1. One server instance, resolved per turn
 
-Build **one** `createChatbotServer()` at boot. Do not create a server per tenant: the things
+Build **one** `createSentixServer()` at boot. Do not create a server per tenant: the things
 that differ per tenant (identity, model, prompt, limits) are resolved on every turn from the
 verified user.
 
 ```ts
-import { createChatbotServer } from "sentix-ai";
+import { createSentixServer } from "sentix-ai";
 import type { TurnResolutionContext } from "sentix-ai/types";
 
 export interface AppAuthUser {
@@ -25,7 +25,7 @@ export interface AppAuthUser {
   role: "owner" | "staff";
 }
 
-const server = createChatbotServer<AppAuthUser>({
+const server = createSentixServer<AppAuthUser>({
   tools: [/* section 3 */],
   verifyAuth: async (token) => {
     // Verify a real, signed token or session here, on the server, every time.
@@ -80,12 +80,12 @@ from a model-supplied argument:
 
 ```ts
 import { z } from "zod";
-import { defineTool } from "sentix-ai/types";
+import { defineSentixTool } from "sentix-ai/types";
 
 const input = z.object({ customerId: z.string() });
 const output = z.object({ outstandingBalance: z.number(), status: z.enum(["active", "expired", "paused"]) });
 
-export const getBalanceStatus = defineTool<typeof input, typeof output, AppAuthUser>({
+export const getBalanceStatus = defineSentixTool<typeof input, typeof output, AppAuthUser>({
   name: "getBalanceStatus",
   description: "Check a customer's account status and outstanding balance.",
   inputSchema: input,
@@ -151,7 +151,7 @@ Checking a balance **before** a turn runs (refuse when credits are empty) is don
 own route in front of the handler, because there is no built-in pre-turn hook for it:
 
 ```ts
-app.use("/api/chatbot", async (req, res) => {
+app.use("/api/sentix", async (req, res) => {
   const tenantId = await tenantFromRequest(req);          // your own auth middleware
   if (!(await usageAllowed(tenantId))) { res.status(402).json({ error: "credit balance is empty" }); return; }
   server.handler(req, res);

@@ -17,19 +17,19 @@ export const MAX_SIGNALS_PER_RESULT = 10;
 export function toSignalEvents(signals: unknown, origin: string): SignalEvent[] {
   if (signals === undefined || signals === null) return [];
   if (!Array.isArray(signals)) {
-    console.warn(`[chatbot] ${origin}: "signals" must be an array; ignored.`);
+    console.warn(`[sentix] ${origin}: "signals" must be an array; ignored.`);
     return [];
   }
   const events: SignalEvent[] = [];
   for (const entry of signals) {
     if (events.length >= MAX_SIGNALS_PER_RESULT) {
-      console.warn(`[chatbot] ${origin}: more than ${MAX_SIGNALS_PER_RESULT} signals; the rest are dropped.`);
+      console.warn(`[sentix] ${origin}: more than ${MAX_SIGNALS_PER_RESULT} signals; the rest are dropped.`);
       break;
     }
     const candidate = entry as { name?: unknown; payload?: unknown } | null;
     const problem = typeof candidate === "object" && candidate !== null ? signalProblem(candidate.name, candidate.payload) : "not an object";
     if (problem !== null) {
-      console.warn(`[chatbot] ${origin}: a signal was dropped (${problem}).`);
+      console.warn(`[sentix] ${origin}: a signal was dropped (${problem}).`);
       continue;
     }
     const { name, payload } = candidate as { name: string; payload?: unknown };

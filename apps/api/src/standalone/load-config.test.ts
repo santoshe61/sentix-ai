@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { loadChatbotConfig } from "./load-config.js";
+import { loadSentixConfig } from "./load-config.js";
 
 /**
  * Real files in a real temp directory, imported via real dynamic `import()` — this is
@@ -20,34 +20,34 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-describe("loadChatbotConfig", () => {
+describe("loadSentixConfig", () => {
   it("loads a plain object default export", async () => {
-    await writeFile(path.join(dir, "chatbot.config.mjs"), `export default { systemPrompt: "hi", tools: [] };`);
-    const config = await loadChatbotConfig(path.join(dir, "chatbot.config.mjs"));
+    await writeFile(path.join(dir, "sentix.config.mjs"), `export default { systemPrompt: "hi", tools: [] };`);
+    const config = await loadSentixConfig(path.join(dir, "sentix.config.mjs"));
     assert.equal(config.systemPrompt, "hi");
     assert.deepEqual(config.tools, []);
   });
 
   it("resolves a function default export, awaiting it if async", async () => {
     await writeFile(
-      path.join(dir, "chatbot.config.mjs"),
+      path.join(dir, "sentix.config.mjs"),
       `export default async () => { return { systemPrompt: "from a function", tools: [] }; };`,
     );
-    const config = await loadChatbotConfig(path.join(dir, "chatbot.config.mjs"));
+    const config = await loadSentixConfig(path.join(dir, "sentix.config.mjs"));
     assert.equal(config.systemPrompt, "from a function");
   });
 
   it("throws a descriptive error when the file doesn't exist", async () => {
-    await assert.rejects(loadChatbotConfig(path.join(dir, "missing.mjs")), /Could not load chatbot config/);
+    await assert.rejects(loadSentixConfig(path.join(dir, "missing.mjs")), /Could not load Sentix config/);
   });
 
   it("throws a descriptive error when there's no default export", async () => {
-    await writeFile(path.join(dir, "chatbot.config.mjs"), `export const notDefault = {};`);
-    await assert.rejects(loadChatbotConfig(path.join(dir, "chatbot.config.mjs")), /no default export/);
+    await writeFile(path.join(dir, "sentix.config.mjs"), `export const notDefault = {};`);
+    await assert.rejects(loadSentixConfig(path.join(dir, "sentix.config.mjs")), /no default export/);
   });
 
   it("throws a descriptive error when the default export is neither an object nor a function", async () => {
-    await writeFile(path.join(dir, "chatbot.config.mjs"), `export default "not a config";`);
-    await assert.rejects(loadChatbotConfig(path.join(dir, "chatbot.config.mjs")), /non-object/);
+    await writeFile(path.join(dir, "sentix.config.mjs"), `export default "not a config";`);
+    await assert.rejects(loadSentixConfig(path.join(dir, "sentix.config.mjs")), /non-object/);
   });
 });

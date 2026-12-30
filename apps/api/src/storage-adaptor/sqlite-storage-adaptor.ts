@@ -5,7 +5,7 @@ import type { ConversationId, RatingSubmission, TranscriptEntry } from "@sentix-
 import type { ConversationRecord, StorageAdaptor } from "@sentix-ai/types";
 import { openSqlite } from "../store/sqlite.js";
 
-const DEFAULT_SQLITE_PATH = ".chatbot/conversations.sqlite";
+const DEFAULT_SQLITE_PATH = ".sentix/conversations.sqlite";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS conversations (
@@ -32,8 +32,8 @@ CREATE TABLE IF NOT EXISTS feedback (
 /**
  * The bundled default `StorageAdaptor` — zero-dependency `node:sqlite`, same "ships free,
  * swap in Postgres/Mongo for a shared/production deployment" pattern as `TieredStore`. A
- * separate database file from `TieredStore`'s by default (`.chatbot/conversations.sqlite` vs
- * `.chatbot/store.sqlite`) — see `store/sqlite.ts`'s doc comment for why the two stay
+ * separate database file from `TieredStore`'s by default (`.sentix/conversations.sqlite` vs
+ * `.sentix/store.sqlite`) — see `store/sqlite.ts`'s doc comment for why the two stay
  * independent even though both happen to use `node:sqlite` today.
  *
  * `ConversationRecord.agentIdentity`/`agentState` have no dedicated write path in the

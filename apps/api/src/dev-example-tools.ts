@@ -2,7 +2,7 @@
  * Dev-only example tools: `dev-server.ts` wires these in so the widget can be exercised locally
  * against a realistic multi-tenant tool registry (read-only and write tools, all scoped to the
  * authenticated tenant). Backed by `dev-example-fixtures.ts`'s in-memory data, never imported by
- * `createChatbotServer()` itself and never published: a local testing sandbox, not a reference
+ * `createSentixServer()` itself and never published: a local testing sandbox, not a reference
  * implementation.
  *
  * Every tool here follows `skills/create-tool/SKILL.md`'s template shape and sets
@@ -10,7 +10,7 @@
  * makes them callable at all, as a real deployment's auth would.
  */
 import { z } from "zod";
-import { defineTool } from "@sentix-ai/types";
+import { defineSentixTool } from "@sentix-ai/types";
 import type { ToolExecutionContext } from "@sentix-ai/types";
 import { customers, enquiries, recordVisit, bookDemo, updateLeadStage } from "./dev-example-fixtures.js";
 
@@ -39,7 +39,7 @@ const getBalanceStatusOutputSchema = z.object({
   outstandingBalance: z.number().describe("Total outstanding balance for this customer, in the workspace's currency"),
 });
 
-export const getBalanceStatusTool = defineTool<typeof getBalanceStatusInputSchema, typeof getBalanceStatusOutputSchema, ExampleAuthUser>({
+export const getBalanceStatusTool = defineSentixTool<typeof getBalanceStatusInputSchema, typeof getBalanceStatusOutputSchema, ExampleAuthUser>({
   name: "getBalanceStatus",
   description: "Check a customer's current account status and any outstanding balance.",
   inputSchema: getBalanceStatusInputSchema,
@@ -63,7 +63,7 @@ const recordVisitInputSchema = z.object({
 });
 const recordVisitOutputSchema = z.object({ recordedAt: z.string() });
 
-export const recordVisitTool = defineTool<typeof recordVisitInputSchema, typeof recordVisitOutputSchema, ExampleAuthUser>({
+export const recordVisitTool = defineSentixTool<typeof recordVisitInputSchema, typeof recordVisitOutputSchema, ExampleAuthUser>({
   name: "recordVisit",
   description: "Record a visit for a customer (staff use, not a customer self-service action).",
   inputSchema: recordVisitInputSchema,
@@ -83,7 +83,7 @@ export const recordVisitTool = defineTool<typeof recordVisitInputSchema, typeof 
 const bookDemoInputSchema = z.object({ enquiryId: z.string(), demoDate: z.string().describe("ISO date") });
 const bookDemoOutputSchema = z.object({ booked: z.boolean() });
 
-export const bookDemoTool = defineTool<typeof bookDemoInputSchema, typeof bookDemoOutputSchema, ExampleAuthUser>({
+export const bookDemoTool = defineSentixTool<typeof bookDemoInputSchema, typeof bookDemoOutputSchema, ExampleAuthUser>({
   name: "bookDemo",
   description: "Book a product demo for an existing lead/enquiry.",
   inputSchema: bookDemoInputSchema,
@@ -102,7 +102,7 @@ const updateLeadStageInputSchema = z.object({
 });
 const updateLeadStageOutputSchema = z.object({ updated: z.boolean() });
 
-export const updateLeadStageTool = defineTool<typeof updateLeadStageInputSchema, typeof updateLeadStageOutputSchema, ExampleAuthUser>({
+export const updateLeadStageTool = defineSentixTool<typeof updateLeadStageInputSchema, typeof updateLeadStageOutputSchema, ExampleAuthUser>({
   name: "updateLeadStage",
   description: "Move a lead/enquiry to a new pipeline stage. Note: setting status to WON automatically converts the lead into a customer in a real system.",
   inputSchema: updateLeadStageInputSchema,
@@ -128,7 +128,7 @@ const accountStatsOutputSchema = z.object({
   totalOutstandingBalance: z.number(),
 });
 
-export const accountStatsTool = defineTool<typeof emptyInputSchema, typeof accountStatsOutputSchema, ExampleAuthUser>({
+export const accountStatsTool = defineSentixTool<typeof emptyInputSchema, typeof accountStatsOutputSchema, ExampleAuthUser>({
   name: "accountStats",
   description: "Get this workspace's overall account and balances summary.",
   inputSchema: emptyInputSchema,
@@ -149,7 +149,7 @@ const atRiskCustomersOutputSchema = z.object({
   customers: z.array(z.object({ userId: z.string(), name: z.string(), reason: z.string() })),
 });
 
-export const atRiskCustomersTool = defineTool<typeof emptyInputSchema, typeof atRiskCustomersOutputSchema, ExampleAuthUser>({
+export const atRiskCustomersTool = defineSentixTool<typeof emptyInputSchema, typeof atRiskCustomersOutputSchema, ExampleAuthUser>({
   name: "atRiskCustomers",
   description: "List customers at risk of attrition — expired account or significant outstanding balance.",
   inputSchema: emptyInputSchema,
@@ -170,7 +170,7 @@ export const atRiskCustomersTool = defineTool<typeof emptyInputSchema, typeof at
 
 const pipelineSummaryOutputSchema = z.object({ countsByStage: z.record(z.string(), z.number()) });
 
-export const pipelineSummaryTool = defineTool<typeof emptyInputSchema, typeof pipelineSummaryOutputSchema, ExampleAuthUser>({
+export const pipelineSummaryTool = defineSentixTool<typeof emptyInputSchema, typeof pipelineSummaryOutputSchema, ExampleAuthUser>({
   name: "pipelineSummary",
   description: "Get a count of leads/enquiries at each pipeline stage for this workspace.",
   inputSchema: emptyInputSchema,
@@ -190,7 +190,7 @@ const collectionsQueueOutputSchema = z.object({
   customers: z.array(z.object({ userId: z.string(), name: z.string(), outstandingBalance: z.number() })),
 });
 
-export const collectionsQueueTool = defineTool<typeof emptyInputSchema, typeof collectionsQueueOutputSchema, ExampleAuthUser>({
+export const collectionsQueueTool = defineSentixTool<typeof emptyInputSchema, typeof collectionsQueueOutputSchema, ExampleAuthUser>({
   name: "collectionsQueue",
   description: "List customers with outstanding balance, ordered highest first, for payment follow-up.",
   inputSchema: emptyInputSchema,

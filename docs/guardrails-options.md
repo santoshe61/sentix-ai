@@ -8,7 +8,7 @@ and which combination fits my use case" version.
 
 ## The four independent guardrail groups
 
-`ChatbotServerConfig.guardrails` has four groups — independent because they don't share the same
+`SentixServerConfig.guardrails` has four groups — independent because they don't share the same
 tradeoffs (see `GuardrailsConfig`'s own doc comment):
 
 ### 1. `executionLimits` — safe defaults for everyone, no judgment call needed
@@ -102,7 +102,7 @@ failures as `{ clean: false }`.
 
 ## Adjacent to guardrails, but a different config surface: `GatewayConfig`
 
-Rate/cost/timeout limits live on `ChatbotServerConfig.gateway`, not `guardrails` — a policy
+Rate/cost/timeout limits live on `SentixServerConfig.gateway`, not `guardrails` — a policy
 question ("how much can this cost/how long can it run"), not a content judgment:
 
 ```ts

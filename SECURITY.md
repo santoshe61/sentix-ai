@@ -28,7 +28,7 @@ fix privately, publish a release, and credit you in the advisory unless you pref
 
 Anything in this repository that ships in the `sentix-ai` package: the Agent Runtime and
 Execution/Security Gateway, hosting adapters, the Web and WhatsApp channels, content moderation and
-attachment checks, history signing, and the widget (`dist/chatbot.js`).
+attachment checks, history signing, and the widget (`dist/sentix.js`).
 
 The threat model and the protections the framework does and does not claim are written down in
 [`docs/security-threat-model.md`](docs/security-threat-model.md). Prompt injection and model

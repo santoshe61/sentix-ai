@@ -106,13 +106,13 @@ export interface ToolDefinition<
 
 /**
  * Identity function — exists purely so a tool author gets full end-to-end type inference from
- * one call site: `defineTool({ inputSchema: z.object({ pincode: z.string() }), execute(input) {
+ * one call site: `defineSentixTool({ inputSchema: z.object({ pincode: z.string() }), execute(input) {
  * /* input.pincode: string, inferred, no manual generic *\/ } })`. Without this wrapper,
  * TypeScript can't infer `TInputSchema`/`TOutputSchema` from a plain object literal typed
  * against `ToolDefinition` directly — calling it through a generic function is what makes
  * inference from the argument actually happen.
  */
-export function defineTool<
+export function defineSentixTool<
   TInputSchema extends z.ZodType,
   TOutputSchema extends z.ZodType = z.ZodType,
   TAuthUser = unknown,

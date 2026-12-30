@@ -1,18 +1,18 @@
 ---
 name: create-flow
-description: Scaffold a guided-mode conversation flow (a GuidedFlow menu tree for createGuidedServer) from a description of the branches, the questions to ask, the files to collect and which steps need a login.
+description: Scaffold a guided-mode conversation flow (a GuidedFlow menu tree for createSentixGuidedServer) from a description of the branches, the questions to ask, the files to collect and which steps need a login.
 ---
 
 # Create a guided flow
 
-Scaffolds a `GuidedFlow` for `createGuidedServer` (`sentix-ai/guided`): a fixed menu tree with
+Scaffolds a `GuidedFlow` for `createSentixGuidedServer` (`sentix-ai/guided`): a fixed menu tree with
 no LLM. Read `packages/types/src/guided-flow.ts` before generating anything. It is short, and the
 exact field semantics (`targets`, option `set`, `requiresAuth`, `ActionResult`) matter enough that
 this skill must never paraphrase them from memory. Skim `apps/api/src/dev-guided-flow.ts` too: it
 is a worked, tested example of every node kind, and the generated flow should read like it.
 
 Guided mode is for bots that must cost nothing per message and must never improvise. If the
-caller wants free-form answers or tool calling, that is `createChatbotServer`, not this.
+caller wants free-form answers or tool calling, that is `createSentixServer`, not this.
 
 ## Before generating, ask
 
@@ -82,7 +82,7 @@ export const <name>Flow: GuidedFlow<<Name>User> = {
 };
 ```
 
-Rules the generated flow must follow. `validateFlow`, which `createGuidedServer` runs at startup,
+Rules the generated flow must follow. `validateFlow`, which `createSentixGuidedServer` runs at startup,
 catches most structural mistakes (unknown node ids, dead ends, duplicate labels or values,
 unreachable nodes, `requiresAuth` without `authRequired`), so a wrong flow fails fast; the rest
 (confirm steps, no secrets in messages) is on the author:
@@ -101,7 +101,7 @@ unreachable nodes, `requiresAuth` without `authRequired`), so a wrong flow fails
 - Keep texts plain. The widget renders text and the option / link-button / input blocks, not HTML.
 
 Finish by generating a test next to the flow, modelled on `apps/api/src/dev-guided-flow.test.ts`:
-`validateFlow(flow)` passes, and each branch is walked through `GuidedEngine` (or `createGuidedServer`
+`validateFlow(flow)` passes, and each branch is walked through `GuidedEngine` (or `createSentixGuidedServer`
 over HTTP, as `guided-server.test.ts` does) with one assertion per branch.
 
 ## Pictures and video (ask when relevant)

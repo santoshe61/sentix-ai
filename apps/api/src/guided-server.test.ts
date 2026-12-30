@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { decodeHandshake, type ChatEvent, type ChatStreamMessage, type OptionsBlock } from "@sentix-ai/protocol";
 import type { GuidedFile, GuidedFlow, GuidedStepEventPayload, Store, TurnDoneEventPayload } from "@sentix-ai/types";
-import { GuidedFlowError, createGuidedServer } from "./guided-server.js";
+import { GuidedFlowError, createSentixGuidedServer } from "./guided-server.js";
 
 interface TestUser {
   id: string;
@@ -63,13 +63,13 @@ const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
 
 let server: Server;
 let baseUrl: string;
-let guided: ReturnType<typeof createGuidedServer>;
+let guided: ReturnType<typeof createSentixGuidedServer>;
 const store = new MemoryStore();
 const stepEvents: GuidedStepEventPayload[] = [];
 const doneEvents: TurnDoneEventPayload[] = [];
 
 before(async () => {
-  guided = createGuidedServer<TestUser>({
+  guided = createSentixGuidedServer<TestUser>({
     flow,
     store,
     security: { allowedOrigins: "*" },
@@ -128,7 +128,7 @@ const options = (events: ChatEvent[]): OptionsBlock | undefined => {
   return undefined;
 };
 
-describe("createGuidedServer — turns over real HTTP", () => {
+describe("createSentixGuidedServer — turns over real HTTP", () => {
   it("answers the start request with the start menu, numbered and timestamped, ending in done", async () => {
     const response = await fetch(`${baseUrl}/chat`, {
       method: "POST",
@@ -220,7 +220,7 @@ describe("createGuidedServer — turns over real HTTP", () => {
   });
 });
 
-describe("createGuidedServer — files", () => {
+describe("createSentixGuidedServer — files", () => {
   async function sendFiles(conversationId: string, parts: Array<{ name: string; bytes: Uint8Array; filename?: string }>, announce: string[]): Promise<ChatEvent[]> {
     const form = new FormData();
     form.set(
@@ -266,7 +266,7 @@ describe("createGuidedServer — files", () => {
   });
 });
 
-describe("createGuidedServer — resume, ratings, handshake, events", () => {
+describe("createSentixGuidedServer — resume, ratings, handshake, events", () => {
   it("resume replays an anonymous conversation's turn, and refuses another user for a bound one", async () => {
     // Anonymous conversation: anyone holding the turn id may resume it.
     const anonTurnId = nextTurnId();
@@ -357,9 +357,9 @@ describe("createGuidedServer — resume, ratings, handshake, events", () => {
   });
 });
 
-describe("createGuidedServer — limits and origin", () => {
+describe("createSentixGuidedServer — limits and origin", () => {
   it("applies the per-session rate limit with a retryable error", async () => {
-    const limited = createGuidedServer<TestUser>({
+    const limited = createSentixGuidedServer<TestUser>({
       flow,
       store: new MemoryStore(),
       security: { allowedOrigins: "*" },
@@ -388,7 +388,7 @@ describe("createGuidedServer — limits and origin", () => {
   });
 
   it("applies the per-IP limit at the HTTP layer", async () => {
-    const limited = createGuidedServer<TestUser>({
+    const limited = createSentixGuidedServer<TestUser>({
       flow,
       store: new MemoryStore(),
       security: { allowedOrigins: "*" },
@@ -406,7 +406,7 @@ describe("createGuidedServer — limits and origin", () => {
   });
 
   it("checks the Origin header against allowedOrigins", async () => {
-    const strict = createGuidedServer<TestUser>({ flow, store: new MemoryStore(), security: { allowedOrigins: ["https://app.example.com"] } });
+    const strict = createSentixGuidedServer<TestUser>({ flow, store: new MemoryStore(), security: { allowedOrigins: ["https://app.example.com"] } });
     const strictServer = createServer(strict.handler);
     await new Promise<void>((resolve) => strictServer.listen(0, "127.0.0.1", resolve));
     const url = `http://127.0.0.1:${(strictServer.address() as AddressInfo).port}`;
@@ -423,11 +423,11 @@ describe("createGuidedServer — limits and origin", () => {
   });
 });
 
-describe("createGuidedServer — startup validation", () => {
+describe("createSentixGuidedServer — startup validation", () => {
   it("throws one GuidedFlowError listing every problem in a broken flow", () => {
     const broken = { start: "nope", onUnmatched: "nada", nodes: { a: { kind: "handoff" as const } } } as unknown as GuidedFlow;
     assert.throws(
-      () => createGuidedServer({ flow: broken, store: new MemoryStore(), security: { allowedOrigins: "*" } }),
+      () => createSentixGuidedServer({ flow: broken, store: new MemoryStore(), security: { allowedOrigins: "*" } }),
       (error: unknown) => error instanceof GuidedFlowError && error.problems.length >= 3,
     );
   });

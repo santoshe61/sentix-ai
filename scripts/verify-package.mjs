@@ -64,10 +64,10 @@ try {
     "dist/guided-server.js",
     "dist/types.js",
     "dist/protocol.js",
-    "dist/chatbot.js",
-    "dist/chatbot.js.sri",
-    "dist/chatbot.min.js",
-    "dist/chatbot.min.js.sri",
+    "dist/sentix.js",
+    "dist/sentix.js.sri",
+    "dist/sentix.min.js",
+    "dist/sentix.min.js.sri",
     "node_modules/@sentix-ai/protocol/package.json",
     "node_modules/@sentix-ai/protocol/dist/index.js",
     "node_modules/@sentix-ai/types/package.json",
@@ -89,10 +89,10 @@ try {
   // customer would do.
   writeFileSync(
     join(consumer, "check-guided.mjs"),
-    `import { createGuidedServer } from "sentix-ai/guided";
-import { defineTool } from "sentix-ai/types";
+    `import { createSentixGuidedServer } from "sentix-ai/guided";
+import { defineSentixTool } from "sentix-ai/types";
 import * as protocol from "sentix-ai/protocol";
-console.log(JSON.stringify({ ok: [createGuidedServer, defineTool].every((f) => typeof f === "function"), protocolExports: Object.keys(protocol).length }));
+console.log(JSON.stringify({ ok: [createSentixGuidedServer, defineSentixTool].every((f) => typeof f === "function"), protocolExports: Object.keys(protocol).length }));
 `,
   );
   const guided = JSON.parse(run("node", ["check-guided.mjs"], consumer));
@@ -108,10 +108,10 @@ console.log(JSON.stringify({ ok: [createGuidedServer, defineTool].every((f) => t
   );
   writeFileSync(
     join(consumer, "check.mjs"),
-    `import { createChatbotServer } from "sentix-ai";
-import { createGuidedServer } from "sentix-ai/guided";
-import { defineTool } from "sentix-ai/types";
-console.log(JSON.stringify({ ok: [createChatbotServer, createGuidedServer, defineTool].every((f) => typeof f === "function") }));
+    `import { createSentixServer } from "sentix-ai";
+import { createSentixGuidedServer } from "sentix-ai/guided";
+import { defineSentixTool } from "sentix-ai/types";
+console.log(JSON.stringify({ ok: [createSentixServer, createSentixGuidedServer, defineSentixTool].every((f) => typeof f === "function") }));
 `,
   );
   const result = JSON.parse(run("node", ["check.mjs"], consumer));
@@ -120,12 +120,12 @@ console.log(JSON.stringify({ ok: [createChatbotServer, createGuidedServer, defin
   // ── 4. Type-check as a TypeScript consumer, under both resolution modes ────────────────────
   writeFileSync(
     join(consumer, "check.ts"),
-    `import { createChatbotServer } from "sentix-ai";
-import { createGuidedServer } from "sentix-ai/guided";
-import { defineTool } from "sentix-ai/types";
+    `import { createSentixServer } from "sentix-ai";
+import { createSentixGuidedServer } from "sentix-ai/guided";
+import { defineSentixTool } from "sentix-ai/types";
 import type { ToolDefinition, Store, StorageAdaptor, GuidedFlow } from "sentix-ai/types";
 import type { ChatEvent } from "sentix-ai/protocol";
-export type Used = [typeof createChatbotServer, typeof createGuidedServer, typeof defineTool,
+export type Used = [typeof createSentixServer, typeof createSentixGuidedServer, typeof defineSentixTool,
   ToolDefinition, Store, StorageAdaptor, GuidedFlow, ChatEvent];
 `,
   );

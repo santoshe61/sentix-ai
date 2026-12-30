@@ -4,6 +4,56 @@ All notable changes to `sentix-ai`, newest first. The short release notes that n
 come from Changesets (`.changeset/`, written to `apps/api/CHANGELOG.md` at release time). This file is
 the fuller development log, folded together at each release.
 
+## Unreleased
+
+Upgrade notes (all of these are breaking, with no aliases for the old names):
+
+- **Renamed, everything now says Sentix; only the top-level class is `SentixAI`.**
+
+  | Before | Now |
+  |---|---|
+  | `window.Chatbot` | `window.SentixAI` |
+  | `createChatbotServer` | `createSentixServer` |
+  | `createGuidedServer` | `createSentixGuidedServer` |
+  | `defineTool` | `defineSentixTool` |
+  | types `ChatbotWidget`, `ChatbotConfigOptions`, `ChatbotServerConfig`, `ChatbotServer` | `SentixWidget`, `SentixConfigOptions`, `SentixServerConfig`, `SentixServer` |
+  | `dist/chatbot.js`, `dist/chatbot.min.js` (+ `.sri`) | `dist/sentix.js`, `dist/sentix.min.js` (+ `.sri`) |
+  | `chatbot-standalone` command | `sentix-standalone` |
+  | env `CHATBOT_CONFIG_PATH`, default `./chatbot.config.js` | `SENTIX_CONFIG_PATH`, default `./sentix.config.js` |
+  | data folder `.chatbot/` (`store.sqlite`, `conversations.sqlite`) | `.sentix/` (move the files if you want to keep the data) |
+  | log prefix `[chatbot]`, DOM ids `chatbot-widget-*`, dev global `window.__chatbot` | `[sentix]`, `sentix-widget-*`, `window.__sentix` |
+
+  Update imports, the widget `<script src>` (and its `integrity` hash), your Docker `CMD`/env, and any code or
+  scripts that read the old folder or log prefix. Pinned CDN URLs of earlier releases keep working.
+- **Widget option replaced:** `features.confirmEndChat` (default `true`) is now `features.confirmBeforeEndingChat`
+  (default `false`): the "end chat?" question is off unless you turn it on.
+- **Widget header:** it now has two buttons, maximize and close. The separate "End chat" button is gone; close asks
+  "Hide popup or End chat?" (`features.showEndChatOnClose`, default `true`; `false` makes close only hide the popup).
+- **Popup hides itself** `features.closeDelayAfterEnd` seconds (default `3`) after a chat ended (after the rating is
+  submitted). Set a negative number to keep the old behaviour of staying open.
+- There is no built-in mount path: `createSentixServer` and `createSentixGuidedServer` return a handler
+  that routes at its own root (`/chat`, `/handshake`, ...). Mount it under any prefix and set `connection.apiUrl`.
+
+### Added
+
+- **API reference** section in the README: every option of `new SentixAI`, `createSentixServer`,
+  `createSentixGuidedServer` and `defineSentixTool`, the widget methods and events, and every export and constant.
+- **Widget options:** `appearance.chatIcon` (launcher icon) and `identity.avatar` take an image URL, a `data:` URI or
+  an inline `<svg>`; `appearance.animations` (default `true`); `features.showEndChatOnClose`,
+  `features.confirmBeforeEndingChat`, `features.closeDelayAfterEnd`.
+- **Every widget text is overridable** through `i18n.strings` (placeholder, waiting text, send / close / maximize /
+  launcher titles, "Hide popup", "End chat", "Keep chatting", rating prompt and thanks, typing label, subtitle
+  fallback). Keys are listed in FEATURES.md.
+- **Motion:** messages slide in from their sender, a typing indicator shows while a reply is pending, the popup,
+  launcher, fullscreen and dialogs animate, and bubbles have a small tail pointing at their sender. All of it is off
+  with `appearance.animations: false` or when the visitor prefers reduced motion.
+- **Feedback on keyboard and pointer:** the composer (and card inputs) show hover and focus states in the primary
+  colour; buttons show a focus ring. The accent colour is available to CSS as `--sentix-primary`.
+
+### Fixed
+
+- Hiding the popup while in fullscreen now also leaves fullscreen (the overlay used to stay on screen).
+
 ## 0.2.0 — 2026-12-29
 
 Upgrade notes:
@@ -65,7 +115,7 @@ Upgrade notes:
 
 ### Changed
 
-- The dev sandbox (`npm run dev` fixtures) uses a neutral multi-tenant example (`window.__chatbot.setAuth({ tenantId: "tenant-1" })`).
+- The dev sandbox (`npm run dev` fixtures) uses a neutral multi-tenant example (`window.__sentix.setAuth({ tenantId: "tenant-1" })`).
 - Tests render components for real with a small fake DOM (`apps/ui/src/test-dom.ts`), still with no DOM dependency.
 
 ## 0.1.0 — 2026-12-26

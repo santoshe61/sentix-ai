@@ -40,7 +40,7 @@ import { hasToken, tokenRejectedSignal } from "../signals.js";
 /**
  * Every default below is a plain numeric literal, deliberately — this module never reads
  * `process.env` itself to pick a value. A customer who wants an environment-driven limit sets
- * it explicitly in their own `createChatbotServer({ guardrails: { executionLimits: { ... } } })`
+ * it explicitly in their own `createSentixServer({ guardrails: { executionLimits: { ... } } })`
  * call; the framework never auto-detects or reads env vars on its own. Exported so
  * `config/validate.ts`'s startup-info messages and `server.ts`'s handshake closure reference
  * the same numbers actually enforced here, rather than duplicating them.
@@ -73,7 +73,7 @@ export interface TurnPipelineDeps<TAuthUser> {
   gateway: ExecutionGateway<TAuthUser>;
   events: ServerEventBus;
   /** Static or resolved-per-turn, immediately after `verifyAuth` — mirrors
-   *  `AiConfig.model`/`ChatbotServerConfig.systemPrompt`'s own union type; see
+   *  `AiConfig.model`/`SentixServerConfig.systemPrompt`'s own union type; see
    *  `TurnResolutionContext`'s doc comment for why. */
   model: LanguageModel | ((context: TurnResolutionContext<TAuthUser>) => LanguageModel | Promise<LanguageModel>);
   temperature?: number;
@@ -217,7 +217,7 @@ export async function runTurnPipeline<TAuthUser>(
     // every downstream use of the model (moderation's classifier included) sees the same
     // resolved instance. See `TurnResolutionContext`'s doc comment for why this exists: a
     // customer deployment that's itself multi-tenant can vary the model/prompt by `authUser`
-    // without running a separate `createChatbotServer()` instance per tenant.
+    // without running a separate `createSentixServer()` instance per tenant.
     const resolutionContext: TurnResolutionContext<TAuthUser> = {
       conversationId: request.conversationId,
       turnId: request.turnId,
