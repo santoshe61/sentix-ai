@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { GuidedFlow, Store } from "@sentix-ai/types";
-import { createGuidedServer } from "./guided-server.js";
+import { createSentixGuidedServer } from "./guided-server.js";
 
 /**
  * A guided flow served over WhatsApp: the same flow the web widget gets, reached through Meta's
@@ -71,7 +71,7 @@ before(async () => {
     return realFetch(input, init);
   }) as typeof fetch;
 
-  const guided = createGuidedServer({
+  const guided = createSentixGuidedServer({
     flow,
     store: new MemoryStore(),
     whatsapp: { appSecret: SECRET, accessToken: "tok", phoneNumberId: "pn1", verifyToken: "v" },
@@ -107,7 +107,7 @@ const tapped = (id: string, title: string) => inbound({ type: "interactive", int
 /** Every plain text body sent so far. */
 const textBodies = (): string[] => sent.flatMap((b) => (b.type === "text" ? [b.text.body as string] : []));
 
-describe("createGuidedServer over WhatsApp", () => {
+describe("createSentixGuidedServer over WhatsApp", () => {
   it("shows the start menu as buttons, then asks the question after a tap", async () => {
     sent = [];
     await typed("hi");

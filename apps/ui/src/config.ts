@@ -1,12 +1,12 @@
-import type { ChatbotConfigOptions } from "@sentix-ai/types";
+import type { SentixConfigOptions } from "@sentix-ai/types";
 
 /**
- * Every option in `ChatbotConfigOptions` has a sensible default (per that type's own doc
+ * Every option in `SentixConfigOptions` has a sensible default (per that type's own doc
  * comment, "Grouped, not one giant object — every option has a sensible default") — this is
  * where those defaults actually live. `identity.name` and `connection.apiUrl` are the only two
  * fields a customer must supply; everything else here is what ships if they don't override it.
  */
-export const DEFAULT_CONFIG: ChatbotConfigOptions = {
+export const DEFAULT_CONFIG: SentixConfigOptions = {
   identity: {
     name: "Assistant",
     description: "AI Assistant",
@@ -34,7 +34,8 @@ export const DEFAULT_CONFIG: ChatbotConfigOptions = {
       optimizePdfs: "auto",
     },
     lockInputOnceUserResponded: true,
-    confirmEndChat: true,
+    showEndChatOnClose: true,
+    closeDelayAfterEnd: 3,
     lockInputOnFormRequest: true,
   },
   i18n: {
@@ -50,7 +51,7 @@ export const DEFAULT_CONFIG: ChatbotConfigOptions = {
  * configOptions" behavior (the design doc → `# frontend`).
  *
  * Hand-written rather than pulling in a deep-merge package — the shape being merged
- * (`ChatbotConfigOptions`) is a small, known, plain-object tree with no arrays that need
+ * (`SentixConfigOptions`) is a small, known, plain-object tree with no arrays that need
  * special merge semantics, so a generic library would be pure dependency weight for a problem
  * this small. Per CLAUDE.md → "almost no external dependencies".
  *
@@ -81,21 +82,21 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Type-safe wrapper around `deepMerge` specifically for `ChatbotConfigOptions` — the two
+ * Type-safe wrapper around `deepMerge` specifically for `SentixConfigOptions` — the two
  * `as unknown as Record<string, unknown>` casts live here, once, instead of at every call site.
- * They're needed (not a shortcut past a real type error) because `ChatbotConfigOptions` has no
+ * They're needed (not a shortcut past a real type error) because `SentixConfigOptions` has no
  * index signature, so it isn't structurally assignable to `deepMerge`'s `Record<string,
  * unknown>` constraint even though every one of its properties is — a known TypeScript
  * generic-constraint limitation for interfaces without an index signature, not a real type hole:
- * both arguments are already statically known to be `ChatbotConfigOptions`-shaped by every
+ * both arguments are already statically known to be `SentixConfigOptions`-shaped by every
  * caller of this function.
  */
 export function mergeConfig(
-  base: ChatbotConfigOptions,
-  override: Partial<ChatbotConfigOptions>,
-): ChatbotConfigOptions {
+  base: SentixConfigOptions,
+  override: Partial<SentixConfigOptions>,
+): SentixConfigOptions {
   return deepMerge(
     base as unknown as Record<string, unknown>,
     override as unknown as Record<string, unknown>,
-  ) as unknown as ChatbotConfigOptions;
+  ) as unknown as SentixConfigOptions;
 }

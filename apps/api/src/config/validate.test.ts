@@ -1,10 +1,10 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
-import type { ChatbotServerConfig, Store, ToolDefinition } from "@sentix-ai/types";
+import type { SentixServerConfig, Store, ToolDefinition } from "@sentix-ai/types";
 import { validateStartupConfig } from "./validate.js";
 
-function baseConfig(overrides: Partial<ChatbotServerConfig> = {}): ChatbotServerConfig {
+function baseConfig(overrides: Partial<SentixServerConfig> = {}): SentixServerConfig {
   return {
     tools: [],
     systemPrompt: "Base prompt.",

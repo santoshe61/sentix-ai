@@ -1,8 +1,8 @@
-// Copy this to chatbot.config.js in your own deployment directory (alongside Dockerfile and
+// Copy this to sentix.config.js in your own deployment directory (alongside Dockerfile and
 // package.json — see Dockerfile's own header comment) and fill in your real tools/system prompt.
 //
 // Contract (apps/api/src/standalone/load-config.ts, in the sentix-ai repository): the default
-// export is either a ChatbotServerConfig object, or a (possibly async) function returning one —
+// export is either a SentixServerConfig object, or a (possibly async) function returning one —
 // the function form is for when building the config needs to *do* something first, e.g. reading
 // a secret from a vault.
 //
@@ -12,9 +12,9 @@
 
 import { z } from "zod";
 import { openai } from "@ai-sdk/openai";
-import { defineTool } from "sentix-ai/types";
+import { defineSentixTool } from "sentix-ai/types";
 
-const getDuesStatus = defineTool({
+const getDuesStatus = defineSentixTool({
   name: "getDuesStatus",
   description: "Looks up a member's outstanding dues by member id.",
   inputSchema: z.object({ memberId: z.string() }),
@@ -24,7 +24,7 @@ const getDuesStatus = defineTool({
   },
 });
 
-/** @type {import("sentix-ai/types").ChatbotServerConfig} */
+/** @type {import("sentix-ai/types").SentixServerConfig} */
 export default {
   tools: [getDuesStatus],
   systemPrompt: "You are a helpful support assistant.",

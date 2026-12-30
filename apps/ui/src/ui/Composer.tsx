@@ -2,6 +2,7 @@ import { h } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { estimateTokens } from "@sentix-ai/protocol";
 import { SendIcon } from "./icons.js";
+import type { Translate } from "./strings.js";
 
 /** Only show the "X/Y tokens" counter once the user is getting close to the limit — a running
  *  count on every short message would just be visual noise for the overwhelming common case. */
@@ -19,7 +20,7 @@ interface ComposerProps {
   locked: boolean;
   agentName: string;
   primaryColor: string;
-  placeholder?: string;
+  t: Translate;
   /** Overrides the locked-state placeholder — used when `locked` is true for a reason other
    *  than "waiting for the agent's reply" (currently: `features.lockInputOnFormRequest`,
    *  see `Window.tsx`). Falls back to the original "Waiting for {name}'s reply…" copy when
@@ -27,7 +28,7 @@ interface ComposerProps {
   lockedPlaceholder?: string;
   /**
    * The server-authoritative input-length limit (`WidgetState.maxUserInputTokens`, from
-   * `ChatbotWidgetImpl`'s handshake fetch) — UX only, same "hint, not a trust boundary" caveat
+   * `SentixWidgetImpl`'s handshake fetch) — UX only, same "hint, not a trust boundary" caveat
    * `attachments.accept`/`multiple` already carries; real enforcement is server-side
    * (`GuardrailsConfig.executionLimits.maxUserInputTokens`). Compared against
    * `@sentix-ai/protocol`'s `estimateTokens(value)`, the same approximation the backend itself
@@ -50,7 +51,7 @@ interface ComposerProps {
  * agent-posed `attachment_request` card (`MessageItem.tsx`'s `AttachmentCard`), never
  * speculatively from here. See the design doc → "## Attachments".
  */
-export function Composer({ locked, agentName, primaryColor, placeholder, lockedPlaceholder, maxUserInputTokens, onSubmit }: ComposerProps) {
+export function Composer({ locked, agentName, primaryColor, t, lockedPlaceholder, maxUserInputTokens, onSubmit }: ComposerProps) {
   const [value, setValue] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -93,7 +94,7 @@ export function Composer({ locked, agentName, primaryColor, placeholder, lockedP
             rows={1}
             value={locked ? "" : value}
             disabled={locked}
-            placeholder={locked ? (lockedPlaceholder ?? `Waiting for ${agentName}'s reply…`) : (placeholder ?? "Type a message...")}
+            placeholder={locked ? (lockedPlaceholder ?? t("composerWaiting", { name: agentName })) : t("composerPlaceholder")}
             onInput={(e) => setValue((e.target as HTMLTextAreaElement).value)}
             onKeyDown={(e) => {
               // Enter sends; Shift+Enter inserts a newline — same split WhatsApp uses so a
@@ -115,8 +116,8 @@ export function Composer({ locked, agentName, primaryColor, placeholder, lockedP
           class="sentix-composer-send"
           style={!locked && !overLimit && value.trim() ? { background: primaryColor } : undefined}
           disabled={locked || overLimit || !value.trim()}
-          title={overLimit ? "Message is too long" : "Send message"}
-          aria-label="Send message"
+          title={overLimit ? t("sendTooLong") : t("sendLabel")}
+          aria-label={t("sendLabel")}
           onClick={submit}
         >
           <SendIcon color={!locked && !overLimit && value.trim() ? "white" : undefined} />

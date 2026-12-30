@@ -1,6 +1,6 @@
 import type { RequestListener } from "node:http";
 import type { HandshakeInfo } from "@sentix-ai/protocol";
-import type { ChatbotServer, ChatbotServerConfig } from "@sentix-ai/types";
+import type { SentixServer, SentixServerConfig } from "@sentix-ai/types";
 import { validateStartupConfig, isStoreInstance } from "./config/validate.js";
 import { TieredStore } from "./store/tiered-store.js";
 import { DefaultExecutionGateway } from "./gateway/execution-gateway.js";
@@ -18,7 +18,7 @@ import { ServerEventBus } from "./server-event-bus.js";
  * always constructed), the optional `StorageAdaptor` (only when the customer configured one —
  * see `config/validate.ts`'s doc comment on the client-held vs. server-held fork), the Mounted
  * hosting adapter's Web-channel `http.RequestListener`, and — when `config.whatsapp` is set —
- * the WhatsApp channel's own webhook routes composed alongside it. Returns a `ChatbotServer`:
+ * the WhatsApp channel's own webhook routes composed alongside it. Returns a `SentixServer`:
  * the handler to mount into the customer's own server, plus the `on`/`off` server-event surface.
  *
  * Scope note (see the approved plan): no Standalone hosting *inside this function* — that's
@@ -32,10 +32,10 @@ import { ServerEventBus } from "./server-event-bus.js";
  * (`guardrails/attachment-security.ts`) all landed in later follow-up passes — see that same
  * Phase 4 line for the changelog pointers.
  */
-export function createChatbotServer<TAuthUser = unknown>(
-  config: ChatbotServerConfig<TAuthUser>,
-): ChatbotServer<RequestListener> {
-  validateStartupConfig(config as ChatbotServerConfig);
+export function createSentixServer<TAuthUser = unknown>(
+  config: SentixServerConfig<TAuthUser>,
+): SentixServer<RequestListener> {
+  validateStartupConfig(config as SentixServerConfig);
 
   const events = new ServerEventBus();
 

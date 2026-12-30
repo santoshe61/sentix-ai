@@ -76,11 +76,11 @@ generating:
 
 - `skills/create-storage-adaptor` — a new `StorageAdaptor` implementation (conversation
   persistence: messages, feedback, deletion) for a specific backing store.
-- `skills/create-tool` — a new customer-authored tool (`defineTool`) for the Agent Runtime.
+- `skills/create-tool` — a new customer-authored tool (`defineSentixTool`) for the Agent Runtime.
 - `skills/create-channel-adapter` — a new channel/"usage layer" (WhatsApp, Telegram, WeChat,
   a custom web surface, ...) that translates a channel's native format into the Chat Protocol.
 - `skills/create-flow` — a new guided-mode conversation flow (`GuidedFlow`) for
-  `createGuidedServer`, the LLM-free menu-tree server.
+  `createSentixGuidedServer`, the LLM-free menu-tree server.
 
 Each generated file follows the `## Code quality` rules above — strict TypeScript, full
 JSDoc, detailed inline comments, minimal dependencies — as part of what the skill produces,

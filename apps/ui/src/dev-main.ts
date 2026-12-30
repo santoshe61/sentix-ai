@@ -1,5 +1,5 @@
 import type { WidgetEventName } from "@sentix-ai/types";
-import { ChatbotWidgetImpl as Chatbot } from "./widget.js";
+import { SentixWidgetImpl as SentixAI } from "./widget.js";
 import { MockTransport } from "./transport/mock-transport.js";
 
 /** The scripted demo transport, used only when `VITE_API_URL` is unset. The widget itself no
@@ -15,7 +15,7 @@ const guidedBackend = import.meta.env.VITE_GUIDED === "1";
  * Dev-only harness entry (see `index.html`'s comment) — mounts two widget instances against
  * `index.html`'s stand-in host page: a floating launcher (the common case) and an embedded
  * instance, so both layout modes described in the design doc → "## Method surface" are
- * exercised without needing two separate dev builds. Never bundled into `chatbot.js` itself —
+ * exercised without needing two separate dev builds. Never bundled into `sentix.js` itself —
  * `vite.config.ts`'s `lib.entry` points at `src/index.ts`, not this file.
  */
 
@@ -40,15 +40,15 @@ const ALL_EVENT_NAMES: WidgetEventName[] = [
  *  and embedded demo instances stays distinguishable in the console. Dev-only visibility — a
  *  real host page listens only to the specific events it cares about, this is a debugging
  *  convenience for exercising the mock-transport script end to end. */
-function attachDebugListeners(label: string, chatbot: Chatbot): void {
+function attachDebugListeners(label: string, chatbot: SentixAI): void {
   for (const eventName of ALL_EVENT_NAMES) {
     chatbot.on(eventName, (payload) => {
-      console.log(`[chatbot:${label}] ${eventName}`, payload);
+      console.log(`[sentix:${label}] ${eventName}`, payload);
     });
   }
 }
 
-const floating = new Chatbot({
+const floating = new SentixAI({
   identity: { name: "Aria", description: "AI Assistant" },
   // Empty (MockTransport, the scripted demo) unless VITE_API_URL is set — the repo root's own
   // `npm run dev` sets it so the widget talks to `apps/api/src/dev-server.ts`'s real backend
@@ -60,11 +60,11 @@ const floating = new Chatbot({
 }, devTransport);
 attachDebugListeners("floating", floating);
 // Exposed for manual console poking during development (chatbot.on("TextEvent", console.log), etc.)
-(window as unknown as { __chatbot: Chatbot }).__chatbot = floating;
+(window as unknown as { __sentix: SentixAI }).__sentix = floating;
 
 // The embedded instance needs an explicit mount() (mount: false above) since it targets a
 // specific element already on the page, not `document.body`.
-const embedded = new Chatbot({
+const embedded = new SentixAI({
   identity: { name: "Aria", description: "AI Assistant" },
   // Empty (MockTransport, the scripted demo) unless VITE_API_URL is set — the repo root's own
   // `npm run dev` sets it so the widget talks to `apps/api/src/dev-server.ts`'s real backend

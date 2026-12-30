@@ -58,9 +58,9 @@ npm install browser-image-compression
 
 ```ts
 import imageCompression from "browser-image-compression";
-// The widget is loaded from the npm CDN (see README "Distribution"), which defines window.Chatbot.
+// The widget is loaded from the npm CDN (see README "Distribution"), which defines window.SentixAI.
 
-const chatbot = new window.Chatbot({
+const chatbot = new window.SentixAI({
   identity: { name: "Support" },
   connection: { apiUrl: "https://your-backend.example" },
   features: {

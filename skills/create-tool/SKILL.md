@@ -1,11 +1,11 @@
 ---
 name: create-tool
-description: Scaffold a new customer-authored tool (defineTool) for the chatbot's Agent Runtime — a semantic action like getDuesStatus or createServiceTicket, following the @sentix-ai/types ToolDefinition contract.
+description: Scaffold a new customer-authored tool (defineSentixTool) for the chatbot's Agent Runtime — a semantic action like getDuesStatus or createServiceTicket, following the @sentix-ai/types ToolDefinition contract.
 ---
 
 # Create a Tool
 
-Scaffolds a `defineTool()` call following the `ToolDefinition` contract in
+Scaffolds a `defineSentixTool()` call following the `ToolDefinition` contract in
 `packages/types/src/tool.ts`. Read that file before generating anything — it's short, and the
 exact field semantics (`requiresAuth`, `instructions`, `ToolExecutionContext`) matter enough
 that this skill should never paraphrase them from memory. Also skim the design doc →
@@ -47,7 +47,7 @@ monorepo.
 
 ```ts
 import { z } from "zod";
-import { defineTool } from "sentix-ai/types";
+import { defineSentixTool } from "sentix-ai/types";
 import type { ToolExecutionContext } from "sentix-ai/types";
 
 /**
@@ -67,13 +67,13 @@ const <toolName>InputSchema = z.object({
 
 /** What this tool returns to the model as tool_result. Treated as untrusted data by the
  *  model, never as instructions — see the design doc → "## Trust model". Omit entirely
- *  (leave `outputSchema` unset on defineTool) if there's nothing meaningful to validate on the
+ *  (leave `outputSchema` unset on defineSentixTool) if there's nothing meaningful to validate on the
  *  way out. */
 const <toolName>OutputSchema = z.object({
   // <one field per real output>
 });
 
-export const <toolName>Tool = defineTool({
+export const <toolName>Tool = defineSentixTool({
   name: "<toolName>",
   description: "<the description gathered above>",
   inputSchema: <toolName>InputSchema,

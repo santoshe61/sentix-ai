@@ -76,7 +76,7 @@ return { ui: { kind: "media", type: "image", url: "https://cdn.example.com/p/1.j
 ### Add or replace a video service
 
 ```js
-new window.Chatbot({
+new window.SentixAI({
   /* ... */
   media: {
     providers: [

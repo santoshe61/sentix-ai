@@ -5,7 +5,7 @@ import { WidgetEventBus } from "./events.js";
 /**
  * Covers `WidgetEventBus` — the hand-written pub/sub backing `chatbot.on`/`off`/`emit`
  * (see `events.ts`'s own doc comment for why it's hand-written rather than a package). These
- * are the properties every consumer of `ChatbotWidget.on/off/emit` implicitly relies on: ordered
+ * are the properties every consumer of `SentixWidget.on/off/emit` implicitly relies on: ordered
  * delivery, reference-equality removal, safe self-unsubscribe mid-emit, and — the reason this
  * suite exists — that `destroy()` (`widget.ts`) actually drops every listener via `clear()`.
  */

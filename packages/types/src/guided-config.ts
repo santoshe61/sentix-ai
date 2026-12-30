@@ -133,7 +133,7 @@ export interface GuidedServerConfig<TAuthUser = unknown> {
   conversationTtlSeconds?: number;
   /**
    * Also answer on WhatsApp: the same flow, over Meta's webhook at `/webhooks/whatsapp`. This is
-   * the same config object `createChatbotServer` takes. Buttons and lists carry the options, and
+   * the same config object `createSentixServer` takes. Buttons and lists carry the options, and
    * a typed reply or a file counts as the answer to the question being asked. No `storageAdaptor`
    * is needed: a guided conversation's place is kept in the `Store`.
    */

@@ -1,1 +1,1 @@
-export { createChatbotServer } from "./server.js";
+export { createSentixServer } from "./server.js";

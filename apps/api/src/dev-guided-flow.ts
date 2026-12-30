@@ -204,7 +204,7 @@ export function createShopFlow(): { flow: GuidedFlow<ShopUser>; orders: Map<stri
 
 /**
  * A stand-in for a real `verifyAuth`: the "token" is just `{ userId }` (set in the browser console
- * with `window.__chatbot.setAuth({ userId: "u1" })`), accepted only for a user the sample knows.
+ * with `window.__sentix.setAuth({ userId: "u1" })`), accepted only for a user the sample knows.
  * A real deployment must verify a real credential here; this only works because nothing behind it
  * is real data.
  *

@@ -7,7 +7,7 @@ import type { WidgetState, WidgetStore } from "../state.js";
  * dependency CLAUDE.md already pre-approves) doesn't ship it, and the subscribe/read pattern
  * below is the entire implementation such a shim would provide for this single-consumer case.
  *
- * @param store - The `WidgetStore` instance for this widget (one per `ChatbotWidgetImpl`).
+ * @param store - The `WidgetStore` instance for this widget (one per `SentixWidgetImpl`).
  * @returns The current `WidgetState`, updated on every store change for the lifetime of the
  *   calling component.
  */

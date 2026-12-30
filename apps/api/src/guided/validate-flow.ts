@@ -244,7 +244,7 @@ function checkBlock(nodeId: string, what: string, block: Record<string, unknown>
 
 /**
  * Validates a flow and throws one `GuidedFlowError` listing every problem. Run automatically by
- * `createGuidedServer` at startup, and exported so a consumer can also call it in their own
+ * `createSentixGuidedServer` at startup, and exported so a consumer can also call it in their own
  * tests or CI.
  *
  * @param flow The flow to validate.

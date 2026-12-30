@@ -8,7 +8,7 @@ description: Scaffold a new channel adapter — a "usage layer" like Telegram, W
 WhatsApp already ships built-in — `apps/api/src/channel/whatsapp-channel.ts` (translation:
 webhook signature verification, identity mapping, `ui`-block downgrade to buttons/lists,
 inbound-media download) and `apps/api/src/hosting/whatsapp-adapter.ts` (the webhook's own HTTP
-routes, composed into `createChatbotServer`'s handler by `server.ts`) — not something a customer
+routes, composed into `createSentixServer`'s handler by `server.ts`) — not something a customer
 needs to scaffold. This skill is for every *other* channel; treat the WhatsApp pair as the
 worked reference implementation to study before generating a new one, alongside the two docs
 below.

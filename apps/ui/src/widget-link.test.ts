@@ -1,8 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import type { ChatbotConfigOptions } from "@sentix-ai/types";
+import type { SentixConfigOptions } from "@sentix-ai/types";
 import type { Transport } from "./transport/types.js";
-import { ChatbotWidgetImpl } from "./widget.js";
+import { SentixWidgetImpl } from "./widget.js";
 
 /**
  * `LinkEvent`: a host listener can take over a link the bot shows. The widget runs without a DOM
@@ -14,14 +14,14 @@ const noTransport: Transport = {
   async cancelTurn() {},
 };
 
-function makeWidget(overrides: Partial<ChatbotConfigOptions> = {}): ChatbotWidgetImpl {
-  return new ChatbotWidgetImpl(
+function makeWidget(overrides: Partial<SentixConfigOptions> = {}): SentixWidgetImpl {
+  return new SentixWidgetImpl(
     {
       identity: { name: "Bot" },
       connection: { apiUrl: "http://localhost" },
       appearance: { autoInit: false, mount: false },
       ...overrides,
-    } as ChatbotConfigOptions,
+    } as SentixConfigOptions,
     noTransport,
   );
 }

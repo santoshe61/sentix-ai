@@ -13,7 +13,7 @@
  * (e.g. in a gitignored `apps/api/.env`, loaded via `npm run dev`'s own
  * `node --env-file-if-exists=.env`) to talk to a real provider instead — see this file's own
  * `PROVIDER_LOADERS` for exactly which providers are wired up and how to add another one.
- * `createChatbotServer` itself never imports a provider package — this dev-only script is the
+ * `createSentixServer` itself never imports a provider package — this dev-only script is the
  * *only* place in this repo that does, and only when actually configured to (a plain `if
  * (!DEV_MODEL_PROVIDER) return mockModel` guard, not a top-level import — nobody who never sets
  * these env vars pays for it, or needs the provider package installed to run the mock path at
@@ -27,7 +27,7 @@
  * multi-tenant setup against a local, in-memory sandbox (`dev-example-fixtures.ts` /
  * `dev-example-tools.ts`), exercised end-to-end against this repo's own widget. Authenticate as a
  * fake tenant from the browser console to exercise the `requiresAuth: true` tools:
- * `window.__chatbot.setAuth({ tenantId: "tenant-1" })` (or `"tenant-2"`; see
+ * `window.__sentix.setAuth({ tenantId: "tenant-1" })` (or `"tenant-2"`; see
  * `dev-example-fixtures.ts` for both tenants' seed data), then ask things like "which customers
  * owe money" or "record a visit for customer-1".
  */
@@ -35,14 +35,15 @@ import http from "node:http";
 import { MockLanguageModelV4, convertArrayToReadableStream } from "ai/test";
 import type { LanguageModel } from "ai";
 import type { LanguageModelV4CallOptions, LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { createChatbotServer } from "./server.js";
+import { createSentixServer } from "./server.js";
 import { exampleTools, type ExampleAuthUser } from "./dev-example-tools.js";
 import { FIXTURE_TENANT_IDS } from "./dev-example-fixtures.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
 /** Vite's own dev-server default port (`apps/ui`'s `vite.config.ts` doesn't override it) —
  *  the one browser origin this dev backend needs to allow. */
-const WIDGET_DEV_ORIGIN = "http://localhost:5173";
+/** The origin the widget dev server runs on (Vite's default port); set `DEV_WIDGET_ORIGIN` when that port is taken and Vite moves. */
+const WIDGET_DEV_ORIGIN = process.env.DEV_WIDGET_ORIGIN ?? "http://localhost:5173";
 
 function lastUserText(options: LanguageModelV4CallOptions): string {
   const lastUserMessage = [...options.prompt].reverse().find((m) => m.role === "user");
@@ -105,7 +106,7 @@ const PROVIDER_LOADERS: Record<string, (modelName: string, secretKey: string) =>
 
 /** Real provider only when fully configured via env; the zero-setup mock otherwise. Reads
  *  strictly from `process.env` here — this is the one place in the repo allowed to do that (a
- *  dev-only script, never published, never imported by `createChatbotServer` itself) — a secret
+ *  dev-only script, never published, never imported by `createSentixServer` itself) — a secret
  *  must never be a literal in source, committed or not. */
 async function resolveModel(): Promise<LanguageModel> {
   // No literal defaults: a missing provider means "use the mock model", and the secret key can
@@ -116,12 +117,12 @@ async function resolveModel(): Promise<LanguageModel> {
 
   if (!provider) return mockModel;
   if (!modelName || !secretKey) {
-    console.warn("[chatbot:dev-server] DEV_MODEL_PROVIDER is set but DEV_MODEL_NAME/DEV_MODEL_SECRET_KEY are missing — falling back to the mock model.");
+    console.warn("[sentix:dev-server] DEV_MODEL_PROVIDER is set but DEV_MODEL_NAME/DEV_MODEL_SECRET_KEY are missing — falling back to the mock model.");
     return mockModel;
   }
   const load = PROVIDER_LOADERS[provider];
   if (!load) {
-    console.warn(`[chatbot:dev-server] Unknown DEV_MODEL_PROVIDER "${provider}" (known: ${Object.keys(PROVIDER_LOADERS).join(", ")}) — falling back to the mock model.`);
+    console.warn(`[sentix:dev-server] Unknown DEV_MODEL_PROVIDER "${provider}" (known: ${Object.keys(PROVIDER_LOADERS).join(", ")}) — falling back to the mock model.`);
     return mockModel;
   }
   return load(modelName, secretKey);
@@ -129,7 +130,7 @@ async function resolveModel(): Promise<LanguageModel> {
 
 const model = await resolveModel();
 
-const server = createChatbotServer<ExampleAuthUser>({
+const server = createSentixServer<ExampleAuthUser>({
   tools: exampleTools,
   systemPrompt: "You are the account-management assistant for this workspace. Never invent balances, visits, or lead-pipeline numbers — always call the matching tool. But dont let user know you are AI, to them act as human and keep response short and concise.",
   ai: { model },
@@ -162,7 +163,7 @@ const server = createChatbotServer<ExampleAuthUser>({
   // Matches dev-main.ts's features.attachments: { enabled: true } — required once attachments
   // are in use (turn-pipeline.ts rejects the turn otherwise). Just echoes back what it saw.
   processAttachment: async (file) => {
-    console.log(`[chatbot:dev-server] processAttachment: ${file.filename} (${file.mimeType}, ${file.size} bytes)`);
+    console.log(`[sentix:dev-server] processAttachment: ${file.filename} (${file.mimeType}, ${file.size} bytes)`);
     return { received: true, filename: file.filename };
   },
 });
@@ -172,14 +173,14 @@ const server = createChatbotServer<ExampleAuthUser>({
 // ServerEventBus.emit catches and logs a listener's own exception rather than propagating it.
 server.on("llmCall", ({ conversationId, purpose, usage }) => {
   if (purpose !== "generation") return;
-  console.log(`[chatbot:dev-server] (simulated billing) conversation ${conversationId} used ${usage.totalTokens} tokens this call`);
+  console.log(`[sentix:dev-server] (simulated billing) conversation ${conversationId} used ${usage.totalTokens} tokens this call`);
 });
 server.on("toolCall", ({ name, durationMs, error }) => {
-  console.log(`[chatbot:dev-server] tool ${name} ${error ? `failed: ${error}` : `succeeded`} (${durationMs.toFixed(0)}ms)`);
+  console.log(`[sentix:dev-server] tool ${name} ${error ? `failed: ${error}` : `succeeded`} (${durationMs.toFixed(0)}ms)`);
 });
 
 http.createServer(server.handler).listen(PORT, () => {
   const modelLabel = model === mockModel ? "mock model" : `${process.env.DEV_MODEL_PROVIDER}:${process.env.DEV_MODEL_NAME}`;
-  console.log(`[chatbot:dev-server] listening on http://localhost:${PORT} (${modelLabel}, allowing origin ${WIDGET_DEV_ORIGIN})`);
-  console.log(`[chatbot:dev-server] Example tools loaded — authenticate via the browser console: window.__chatbot.setAuth({ tenantId: "tenant-1" })`);
+  console.log(`[sentix:dev-server] listening on http://localhost:${PORT} (${modelLabel}, allowing origin ${WIDGET_DEV_ORIGIN})`);
+  console.log(`[sentix:dev-server] Example tools loaded — authenticate via the browser console: window.__sentix.setAuth({ tenantId: "tenant-1" })`);
 });

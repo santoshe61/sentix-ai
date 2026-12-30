@@ -44,7 +44,7 @@ export interface MountedAdapterDeps<TAuthUser> {
   handleRating: (request: RatingRequest) => Promise<void>;
   /** Builds this deployment's current `HandshakeInfo` — called fresh on every `GET /handshake`
    *  request rather than cached, so a config value changed via a resolved-per-turn function
-   *  (`ChatbotServerConfig.systemPrompt`/`AiConfig.model`, see `TurnResolutionContext`) doesn't
+   *  (`SentixServerConfig.systemPrompt`/`AiConfig.model`, see `TurnResolutionContext`) doesn't
    *  need a separate cache-invalidation story; this only reads the static parts of `config`
    *  anyway (limits, feature flags), which don't vary per-turn. */
   getHandshakeInfo: () => HandshakeInfo;
@@ -57,7 +57,7 @@ export interface MountedAdapterDeps<TAuthUser> {
    * never aborting on disconnect: aborting an LLM turn on any dropped connection would defeat
    * stream resume (`POST /chat/:turnId/resume`), so that decision belongs to the LLM server
    * (see the pending-work list B7). Guided turns are short and have no resumable model
-   * call, so `createGuidedServer` opts in and uses the signal to avoid starting new side effects
+   * call, so `createSentixGuidedServer` opts in and uses the signal to avoid starting new side effects
    * for a user who is already gone.
    */
   abortOnDisconnect?: boolean;

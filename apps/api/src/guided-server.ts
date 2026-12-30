@@ -1,6 +1,6 @@
 import type { RequestListener } from "node:http";
 import { estimateTokens, isLocationAnswer, type ChatEvent, type HandshakeInfo, type ChatTurnRequest, type ChatStreamMessage } from "@sentix-ai/protocol";
-import type { AttachmentInput, ChatbotServer, GuidedFile, GuidedServerConfig, Store } from "@sentix-ai/types";
+import type { AttachmentInput, SentixServer, GuidedFile, GuidedServerConfig, Store } from "@sentix-ai/types";
 import { TieredStore } from "./store/tiered-store.js";
 import { ServerEventBus } from "./server-event-bus.js";
 import { createMountedHandler, DEFAULT_MAX_MULTIPART_BODY_BYTES } from "./hosting/mounted-adapter.js";
@@ -79,7 +79,7 @@ function isStoreInstance(store: GuidedServerConfig["store"]): store is Store {
 }
 
 /**
- * Creates a guided-mode server: the same `{ handler, on, off }` shape as `createChatbotServer`,
+ * Creates a guided-mode server: the same `{ handler, on, off }` shape as `createSentixServer`,
  * the same endpoints (`POST /chat`, `POST /chat/:turnId/resume`, `POST /chat/rating`,
  * `GET /handshake`), but each turn is answered by walking the consumer's `flow` instead of
  * calling a model. The widget works unchanged against either.
@@ -93,7 +93,7 @@ function isStoreInstance(store: GuidedServerConfig["store"]): store is Store {
  *  4. runs the engine and streams its events, numbered and timestamped like the LLM server's.
  *
  * Reading the request body is done by the mounted handler itself, so mount `handler` before any
- * body-parsing middleware (same rule as `createChatbotServer`).
+ * body-parsing middleware (same rule as `createSentixServer`).
  *
  * Errors never leak internals: a failure outside the flow's own callbacks becomes a generic
  * message plus a `console.error` with the details.
@@ -107,7 +107,7 @@ function isStoreInstance(store: GuidedServerConfig["store"]): store is Store {
  *   `turnDone`, `guidedStep`).
  * @throws GuidedFlowError when the flow is structurally invalid.
  */
-export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConfig<TAuthUser>): ChatbotServer<RequestListener> {
+export function createSentixGuidedServer<TAuthUser = unknown>(config: GuidedServerConfig<TAuthUser>): SentixServer<RequestListener> {
   // Fail at startup, with every problem listed, rather than on some user's tenth turn.
   validateFlow(config.flow);
   warnAboutConfig(config);
@@ -300,7 +300,7 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
   });
 
   // The WhatsApp webhook is its own listener on its own fixed path, dispatched by path exactly as
-  // `createChatbotServer` does. It runs the same `runTurn` as the web handler, so a flow behaves
+  // `createSentixServer` does. It runs the same `runTurn` as the web handler, so a flow behaves
   // the same on both. "cancel" is sent to the engine as "menu", its own way out of a question.
   const whatsappHandler = config.whatsapp
     ? createWhatsAppHandler({ whatsapp: config.whatsapp, store, events, runTurn, cancelText: "menu" })
@@ -322,7 +322,7 @@ export function createGuidedServer<TAuthUser = unknown>(config: GuidedServerConf
  */
 function toSafeChatError(caught: unknown, genericMessage: string) {
   if (caught instanceof ChatRuntimeError) return caught.chatError;
-  console.error("[chatbot] guided turn failed before reaching the flow:", caught);
+  console.error("[sentix] guided turn failed before reaching the flow:", caught);
   return internalError("guided_internal", genericMessage).chatError;
 }
 
@@ -331,26 +331,26 @@ function warnAboutConfig<TAuthUser>(config: GuidedServerConfig<TAuthUser>): void
   const needsLogin = Object.values(config.flow.nodes).some((node) => node.requiresAuth);
   if (needsLogin && !config.verifyAuth) {
     console.error(
-      "[chatbot] Some guided nodes set requiresAuth but no verifyAuth is configured, so every visitor " +
+      "[sentix] Some guided nodes set requiresAuth but no verifyAuth is configured, so every visitor " +
         "is anonymous and those nodes will always show the login prompt.",
     );
   }
-  // The same two checks `createChatbotServer` makes (`config/validate.ts` cannot be imported here).
+  // The same two checks `createSentixServer` makes (`config/validate.ts` cannot be imported here).
   if (config.whatsapp && !config.whatsapp.appSecret) {
-    console.error("[chatbot] whatsapp is configured but whatsapp.appSecret is missing: webhook signature verification cannot work without it.");
+    console.error("[sentix] whatsapp is configured but whatsapp.appSecret is missing: webhook signature verification cannot work without it.");
   }
   if (config.whatsapp && !config.whatsapp.verifyToken) {
-    console.error("[chatbot] whatsapp is configured but whatsapp.verifyToken is missing: Meta's webhook subscription check will always fail.");
+    console.error("[sentix] whatsapp is configured but whatsapp.verifyToken is missing: Meta's webhook subscription check will always fail.");
   }
   if (!config.security?.allowedOrigins && process.env.NODE_ENV === "production") {
     console.error(
-      "[chatbot] security.allowedOrigins is unset with NODE_ENV=production. This fails closed: no " +
+      "[sentix] security.allowedOrigins is unset with NODE_ENV=production. This fails closed: no " +
         'browser origin can reach the server. Set it to an array of origins, or "*" for a public deployment.',
     );
   }
   if (!isStoreInstance(config.store)) {
     console.warn(
-      "[chatbot] Guided mode is using the bundled local Store. Conversation state then lives on this " +
+      "[sentix] Guided mode is using the bundled local Store. Conversation state then lives on this " +
         "one machine; with several server processes, pass a shared Store (for example Redis-backed).",
     );
   }

@@ -30,8 +30,8 @@ jobs:
       pull-requests: write   # open the "Version Packages" pull request
       id-token: write        # npm provenance (a signed statement of what built the tarball)
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -42,7 +42,7 @@ jobs:
       # Packs apps/api and installs the tarball into a clean project before anything is published.
       - run: npm run release:verify
 
-      - uses: changesets/action@v1
+      - uses: changesets/action@v2
         with:
           version: npm run version
           publish: npm run release

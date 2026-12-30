@@ -1,7 +1,7 @@
 import type { WidgetEventMap, WidgetEventName } from "@sentix-ai/types";
 
 /**
- * Backs `chatbot.on`/`off`/`emit` from the `ChatbotWidget` contract (`widget-api.ts`). A small
+ * Backs `chatbot.on`/`off`/`emit` from the `SentixWidget` contract (`widget-api.ts`). A small
  * hand-written pub/sub rather than a package — Node/the DOM don't ship a typed, browser-safe
  * event emitter, and the one this widget needs is a dozen lines, so a dependency would outweigh
  * the code it replaces. Per CLAUDE.md → "almost no external dependencies".
@@ -74,7 +74,7 @@ export class WidgetEventBus {
       try {
         fn(payload);
       } catch (error) {
-        console.error(`[chatbot] a "${event}" listener failed and was skipped:`, error);
+        console.error(`[sentix] a "${event}" listener failed and was skipped:`, error);
       }
     }
   }
@@ -97,13 +97,13 @@ export class WidgetEventBus {
       try {
         await fn(payload);
       } catch (error) {
-        console.error(`[chatbot] a "${event}" listener failed and was skipped:`, error);
+        console.error(`[sentix] a "${event}" listener failed and was skipped:`, error);
       }
     }
   }
 
   /**
-   * Drops every registered listener for every event. Called from `ChatbotWidget.destroy()` — see
+   * Drops every registered listener for every event. Called from `SentixWidget.destroy()` — see
    * the design doc → "## Method surface": destroy() must "clear listeners/state" so a
    * host page that destroys and re-mounts the same widget instance (common in SPA
    * mount/unmount cycles) doesn't keep the previous mount's listeners firing on the new one.
