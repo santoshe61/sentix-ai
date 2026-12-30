@@ -4,9 +4,9 @@ All notable changes to `sentix-ai`, newest first. The short release notes that n
 come from Changesets (`.changeset/`, written to `apps/api/CHANGELOG.md` at release time). This file is
 the fuller development log, folded together at each release.
 
-## Unreleased
+## 0.2.0 — 2026-12-30
 
-Upgrade notes (all of these are breaking, with no aliases for the old names):
+Upgrade notes (a renamed or removed name keeps no alias, so update before upgrading):
 
 - **Renamed, everything now says Sentix; only the top-level class is `SentixAI`.**
 
@@ -35,6 +35,18 @@ Upgrade notes (all of these are breaking, with no aliases for the old names):
   submitted). Set a negative number to keep the old behaviour of staying open.
 - There is no built-in mount path: `createSentixServer` and `createSentixGuidedServer` return a handler
   that routes at its own root (`/chat`, `/handshake`, ...). Mount it under any prefix and set `connection.apiUrl`.
+- **Breaking for custom CSS:** the widget's CSS classes `cb-*` (for example `.cb-root`, `.cb-dark`) are renamed to
+  `sentix-*`, with no alias. Update any host stylesheet selectors.
+- **Breaking for listeners:** the `authentication` stream event and the widget's `AuthenticationEvent` are removed.
+  An authentication change is now the built-in signal `sentix.auth`: listen with
+  `widget.onSignal("sentix.auth", ...)` (it also fires, with `origin: "widget"`, when you call `setAuth()`). The
+  server never sent the old event, so only code that listened to it needs to change.
+- **Types:** these flow fields can now be a function of the turn's context as well as a string: `message.hint`,
+  `ask.prompt` and `ask.input`, `attach.prompt` / `hint` / `skip.label`, `locate.prompt` / `hint`, `end.text` / `hint`,
+  and `authRequired.text` / `linkLabel`. Code that reads those fields from a `GuidedFlow` object (not just writes
+  them) must now handle a function. `EndNode` is generic (`EndNode<TAuthUser>`), and `GuidedServerConfig.strings`
+  may be a function.
+- Everything else is additive and optional; defaults keep the previous behaviour.
 
 ### Added
 
@@ -51,32 +63,6 @@ Upgrade notes (all of these are breaking, with no aliases for the old names):
   with `appearance.animations: false` or when the visitor prefers reduced motion.
 - **Feedback on keyboard and pointer:** the composer (and card inputs) show hover and focus states in the primary
   colour; buttons show a focus ring. The accent colour is available to CSS as `--sentix-primary`.
-
-### Fixed
-
-- **Security:** the development tooling moved to Vite 8, which clears the open Vite, esbuild, undici, launch-editor and
-  source-map-js advisories (all were in dev-only dependencies; `npm audit` now reports none, also with `--omit=dev`).
-- Hiding the popup while in fullscreen now also leaves fullscreen (the overlay used to stay on screen).
-
-## 0.2.0 — 2026-12-29
-
-Upgrade notes:
-
-- **Breaking for custom CSS:** the widget's CSS classes `cb-*` (for example `.cb-root`, `.cb-dark`) are renamed to
-  `sentix-*`, with no alias. Update any host stylesheet selectors.
-- **Breaking for listeners:** the `authentication` stream event and the widget's `AuthenticationEvent` are removed.
-  An authentication change is now the built-in signal `sentix.auth`: listen with
-  `widget.onSignal("sentix.auth", ...)` (it also fires, with `origin: "widget"`, when you call `setAuth()`). The
-  server never sent the old event, so only code that listened to it needs to change.
-- **Types:** these flow fields can now be a function of the turn's context as well as a string: `message.hint`,
-  `ask.prompt` and `ask.input`, `attach.prompt` / `hint` / `skip.label`, `locate.prompt` / `hint`, `end.text` / `hint`,
-  and `authRequired.text` / `linkLabel`. Code that reads those fields from a `GuidedFlow` object (not just writes
-  them) must now handle a function. `EndNode` is generic (`EndNode<TAuthUser>`), and `GuidedServerConfig.strings`
-  may be a function.
-- Everything else is additive and optional; defaults keep the previous behaviour.
-
-### Added
-
 - **Signals.** One generic, one-way notification from the backend to the host page, with a name and a JSON payload
   you define. A guided action returns `signals: [{ name, payload }]` and a tool returns `signals` in its output; the
   widget delivers them as `SignalEvent` (`widget.on("SignalEvent", ...)` or the typed `widget.onSignal(name, ...)`,
@@ -111,6 +97,9 @@ Upgrade notes:
 
 ### Fixed
 
+- **Security:** the development tooling moved to Vite 8, which clears the open Vite, esbuild, undici, launch-editor and
+  source-map-js advisories (all were in dev-only dependencies; `npm audit` now reports none, also with `--omit=dev`).
+- Hiding the popup while in fullscreen now also leaves fullscreen (the overlay used to stay on screen).
 - **Free-text matching in non-Latin scripts.** The matcher removed every combining mark, which is right for accents on
   Latin letters but deleted vowel signs and the virama in Devanagari, Gurmukhi, Bengali, Tamil, Arabic and similar
   scripts: a Hindi greeting became a different word and distinct words compared equal. Accents are now folded only on
