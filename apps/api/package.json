@@ -1,7 +1,7 @@
 {
   "name": "sentix-ai",
   "version": "0.1.0",
-  "description": "An extensible chatbot that answers from rules, from AI when it scales, and from a human when it matters. Self-hosted for Node: createChatbotServer() (AI agent runtime, tools, Web + WhatsApp channels, content moderation), an LLM-free guided mode (createGuidedServer from sentix-ai/guided), and the chat widget as dist/chatbot.js for the npm CDN.",
+  "description": "An extensible chatbot that answers from rules, from AI when it scales, and from a human when it matters. Self-hosted for Node: createSentixServer() (AI agent runtime, tools, Web + WhatsApp channels, content moderation), an LLM-free guided mode (createSentixGuidedServer from sentix-ai/guided), and the chat widget as dist/sentix.js for the npm CDN.",
   "keywords": [
     "agent",
     "ai",
@@ -41,8 +41,8 @@
   ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "unpkg": "dist/chatbot.min.js",
-  "jsdelivr": "dist/chatbot.min.js",
+  "unpkg": "dist/sentix.min.js",
+  "jsdelivr": "dist/sentix.min.js",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -77,7 +77,7 @@
     }
   },
   "bin": {
-    "chatbot-standalone": "./dist/standalone/bootstrap.js"
+    "sentix-standalone": "./dist/standalone/bootstrap.js"
   },
   "scripts": {
     "build": "tsc -b",
@@ -110,12 +110,12 @@
     "@sentix-ai/types"
   ],
   "devDependencies": {
-    "@ai-sdk/groq": "^4.0.37",
-    "@ai-sdk/openai": "^4.0.56",
-    "@types/node": "^22.7.0",
-    "ai": "^7.0.84",
-    "typescript": "^5.6.0",
-    "zod": "^4.5.2"
+    "@ai-sdk/groq": "^4.0.102",
+    "@ai-sdk/openai": "^4.0.145",
+    "@types/node": "^22.20.8",
+    "ai": "^7.1.20",
+    "typescript": "^7.1.2",
+    "zod": "^4.6.7"
   },
   "engines": {
     "node": ">=22.5.0"
