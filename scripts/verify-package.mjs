@@ -13,7 +13,8 @@
  *      (`.`, `./guided`, `./types`, `./protocol`) the way a customer's code would: first the
  *      guided/types/protocol entries with no `ai`/`zod` present, then `.` after installing them.
  *   4. Type-checks a small TypeScript file against those entry points under both modern
- *      (`NodeNext`) and legacy (`node10`) module resolution, so a missing or mis-mapped `.d.ts`
+ *      (`NodeNext`, with the repo's TypeScript) and legacy (`node10`, with TypeScript 5.9, the last
+ *      version that still has it) module resolution, so a missing or mis-mapped `.d.ts`
  *      (e.g. the bundled `@sentix-ai/*` declarations) fails here, not in a customer's editor.
  *
  * Why a script and not just `npm pack --dry-run`: a dry run cannot catch a broken install — the
@@ -130,11 +131,18 @@ export type Used = [typeof createSentixServer, typeof createSentixGuidedServer, 
 `,
   );
   const tsc = join(repoRoot, "node_modules/typescript/bin/tsc");
-  for (const [module, moduleResolution] of [["NodeNext", "NodeNext"], ["CommonJS", "node10"]]) {
+  // TypeScript 7 removed `node10` resolution, but consumers on older setups still use it (that is what the
+  // `typesVersions` map in package.json is for), so that half is checked with TypeScript 5.9 in its own folder.
+  const legacyDir = join(workDir, "legacy-typescript");
+  mkdirSync(legacyDir, { recursive: true });
+  writeFileSync(join(legacyDir, "package.json"), JSON.stringify({ private: true }));
+  run("npm", ["install", "--silent", "--no-audit", "--no-fund", "typescript@5.9.3"], legacyDir);
+  const legacyTsc = join(legacyDir, "node_modules/typescript/bin/tsc");
+  for (const [module, moduleResolution, compiler] of [["NodeNext", "NodeNext", tsc], ["CommonJS", "node10", legacyTsc]]) {
     try {
       execFileSync(
         "node",
-        [tsc, "--noEmit", "--strict", "--esModuleInterop", "--skipLibCheck", "--target", "ES2022", "--module", module,
+        [compiler, "--noEmit", "--strict", "--esModuleInterop", "--skipLibCheck", "--target", "ES2022", "--module", module,
          "--moduleResolution", moduleResolution, "--types", "node", "--typeRoots", join(repoRoot, "node_modules/@types"),
          "check.ts"],
         { cwd: consumer, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
