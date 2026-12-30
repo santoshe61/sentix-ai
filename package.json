@@ -10,7 +10,7 @@
   "scripts": {
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test",
+    "test": "turbo run test --concurrency=1",
     "dev": "PORT=3002 VITE_API_URL=http://localhost:3002 turbo run dev",
     "dev:guided": "PORT=3003 VITE_GUIDED=1 VITE_API_URL=http://localhost:3003 turbo run dev:guided",
     "package": "turbo run build && node scripts/package-widget.mjs",
