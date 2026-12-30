@@ -1,7 +1,7 @@
 /**
  * The widget's entire stylesheet, as a template string injected into `document.head` at runtime
  * (see `injectStyles` below) rather than a separate `.css` file. Deliberate: the widget ships as
- * one `<script src="CDN/.../chatbot.js">` tag (the design doc → "# Usage") — a second
+ * one `<script src="CDN/.../sentix.js">` tag (the design doc → "# Usage") — a second
  * `<link rel="stylesheet">` the host page would have to remember to add defeats that "one script
  * tag" distribution model, and would silently break styling for anyone who copies only the
  * script tag from the docs.
@@ -10,7 +10,7 @@
  * `## Localization`'s "defer until a real brand asks" note) — every rule is scoped under
  * `.sentix-root` specifically so it can't leak onto the host page, and so the host page's own CSS
  * can still override anything this stylesheet doesn't expose as a per-instance inline style
- * (accent color, position — set from `ChatbotConfigOptions.appearance` in `App.tsx`, not here).
+ * (accent color, position — set from `SentixConfigOptions.appearance` in `App.tsx`, not here).
  *
  * Font: system font stack only, no Google Fonts `<link>` — avoids a second external network
  * request a self-hosted, privacy-conscious brand may not want their widget making on their
@@ -84,6 +84,11 @@ export const WIDGET_STYLES = `
 .sentix-root button { font: inherit; border: none; background: none; cursor: pointer; }
 .sentix-root input, .sentix-root textarea { font: inherit; border: none; outline: none; color: inherit; background: transparent; }
 
+/* Keyboard and pointer feedback. --sentix-primary is set inline on the root from appearance.primaryColor;
+   the fallback keeps these rules working if a host removes it. */
+.sentix-root button:focus-visible, .sentix-root a:focus-visible { outline: 2px solid var(--sentix-primary, #6D5EF5); outline-offset: 2px; }
+.sentix-root textarea:focus-visible, .sentix-root input:focus-visible, .sentix-root select:focus-visible { outline: none; }
+
 /* Launcher */
 .sentix-launcher {
   position: fixed; bottom: 24px; z-index: 2147483000;
@@ -92,13 +97,18 @@ export const WIDGET_STYLES = `
   box-shadow: 0 16px 32px -10px oklch(45% 0.18 280 / 0.45), 0 4px 10px -2px oklch(45% 0.18 280 / 0.3);
   transition: transform .1s ease;
 }
+.sentix-launcher-img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; }
 .sentix-launcher:hover { transform: scale(1.05); }
 .sentix-launcher:active { transform: scale(0.97); }
 
 /* Floating window shell */
-.sentix-floating-window { position: fixed; bottom: 24px; z-index: 2147483000; width: 400px; height: 640px; max-height: calc(100vh - 48px); }
+.sentix-floating-window { position: fixed; bottom: 24px; z-index: 2147483000; width: 400px; max-width: calc(100vw - 32px); height: 640px; max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); }
 .sentix-floating-window.sentix-pos-right { right: 24px; }
 .sentix-floating-window.sentix-pos-left { left: 24px; }
+/* A small screen (a phone): use the whole width, with a small gap on both sides, so neither edge leaves the viewport. */
+@media (max-width: 480px) {
+  .sentix-floating-window.sentix-pos-right, .sentix-floating-window.sentix-pos-left { left: 12px; right: 12px; bottom: 12px; width: auto; max-width: none; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); }
+}
 .sentix-embedded { width: 100%; height: 100%; min-height: 480px; }
 .sentix-embedded .sentix-window { border-radius: 12px; border: 1px solid var(--sentix-border); }
 .sentix-fullscreen-overlay { position: fixed; inset: 0; z-index: 2147483001; }
@@ -121,7 +131,8 @@ export const WIDGET_STYLES = `
 .sentix-header-status { display: flex; align-items: center; gap: 5px; margin-top: 2px; font-size: 12px; color: var(--sentix-text-muted); }
 .sentix-status-dot { width: 7px; height: 7px; border-radius: 50%; background: oklch(65% 0.15 150); display: inline-block; flex: 0 0 auto; }
 .sentix-btn-ghost { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; color: var(--sentix-text-muted); flex: 0 0 auto; }
-.sentix-btn-ghost:hover { background: var(--sentix-surface-muted); }
+.sentix-btn-ghost { transition: background-color .12s ease, color .12s ease; }
+.sentix-btn-ghost:hover { background: var(--sentix-surface-muted); color: var(--sentix-text); }
 
 /* Message list */
 /* min-height: 0 is load-bearing: a flex child with overflow-y: auto still grows to fit its
@@ -134,9 +145,15 @@ export const WIDGET_STYLES = `
 .sentix-row { display: flex; align-items: flex-end; gap: 8px; }
 .sentix-row-end { justify-content: flex-end; }
 .sentix-avatar { width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
-.sentix-bubble { max-width: 76%; font-size: 13.5px; line-height: 1.45; padding: 10px 13px; white-space: pre-wrap; word-break: break-word; }
+.sentix-bubble { position: relative; max-width: 76%; font-size: 13.5px; line-height: 1.45; padding: 10px 13px; white-space: pre-wrap; word-break: break-word; }
 .sentix-bubble-agent { background: var(--sentix-surface-muted); color: var(--sentix-text); border-radius: 14px 14px 14px 4px; }
 .sentix-bubble-user { color: white; border-radius: 14px 14px 4px 14px; }
+/* The small tick on each bubble's bottom corner, pointing at the bot's icon (left) or at the visitor
+   (right), so the bubble reads as coming from them. It copies the bubble's own background, which for
+   a visitor bubble is the inline primaryColor. */
+.sentix-bubble-agent::before, .sentix-bubble-user::before { content: ""; position: absolute; bottom: 0; width: 8px; height: 10px; background: inherit; }
+.sentix-bubble-agent::before { left: -5px; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.sentix-bubble-user::before { right: -5px; clip-path: polygon(0 0, 0 100%, 100% 100%); }
 /* Lightweight Markdown, parsed by format-message.ts and rendered by FormattedText.tsx — both
    the inline markers (bold/italic/strike/inline-code) and the block shapes an LLM's own
    Markdown output actually uses (headings, lists, GFM tables, fenced code, blockquotes, hr).
@@ -187,13 +204,38 @@ export const WIDGET_STYLES = `
 .sentix-divider { flex: 1; height: 1px; background: var(--sentix-border); }
 .sentix-system-notice-text { font-size: 11.5px; color: var(--sentix-text-muted); white-space: nowrap; }
 
-.sentix-status-row { display: flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 12px; background: var(--sentix-surface-muted); }
+.sentix-status-row { position: relative; display: flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 12px; background: var(--sentix-surface-muted); }
 .sentix-status-label { font-size: 12.5px; font-style: italic; color: var(--sentix-text-muted); }
 .sentix-status-dots { display: flex; gap: 3px; }
 .sentix-status-dots span { width: 4px; height: 4px; border-radius: 50%; background: var(--sentix-text-muted); animation: sentix-pulse 1.2s infinite ease-in-out; }
+.sentix-anim .sentix-status-dots span { animation: sentix-dot-bounce 1.1s infinite ease-in-out; }
 .sentix-status-dots span:nth-child(2) { animation-delay: .15s; }
 .sentix-status-dots span:nth-child(3) { animation-delay: .3s; }
 @keyframes sentix-pulse { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
+@keyframes sentix-dot-bounce { 0%, 80%, 100% { opacity: .35; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+
+/* Motion. Everything below is under .sentix-anim, which App.tsx leaves off when
+   appearance.animations is false; the media query at the end removes it for visitors who ask for
+   reduced motion. A bubble slides in from its sender: bot messages from the icon on the left,
+   the visitor's from the right. */
+@keyframes sentix-in-left { from { opacity: 0; transform: translate(-10px, 6px) scale(.94); } to { opacity: 1; transform: none; } }
+@keyframes sentix-in-right { from { opacity: 0; transform: translate(10px, 6px) scale(.94); } to { opacity: 1; transform: none; } }
+@keyframes sentix-pop-open { from { opacity: 0; transform: translateY(14px) scale(.9); } to { opacity: 1; transform: none; } }
+@keyframes sentix-launcher-in { from { opacity: 0; transform: scale(.6) rotate(-20deg); } to { opacity: 1; transform: none; } }
+@keyframes sentix-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sentix-fullscreen-in { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: none; } }
+.sentix-anim .sentix-row { transform-origin: left bottom; animation: sentix-in-left .26s cubic-bezier(.2,.8,.3,1) both; }
+.sentix-anim .sentix-row-end { transform-origin: right bottom; animation-name: sentix-in-right; }
+.sentix-anim .sentix-floating-window { animation: sentix-pop-open .24s cubic-bezier(.2,.8,.3,1) both; }
+.sentix-anim .sentix-launcher { animation: sentix-launcher-in .26s cubic-bezier(.2,.8,.3,1) both; }
+.sentix-anim .sentix-fullscreen-overlay .sentix-window { animation: sentix-fullscreen-in .22s ease-out both; }
+.sentix-anim .sentix-confirm-overlay { animation: sentix-fade-in .15s ease-out both; }
+.sentix-anim .sentix-rating { animation: sentix-in-left .26s cubic-bezier(.2,.8,.3,1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .sentix-anim .sentix-row, .sentix-anim .sentix-floating-window, .sentix-anim .sentix-launcher, .sentix-anim .sentix-fullscreen-overlay .sentix-window,
+  .sentix-anim .sentix-confirm-overlay, .sentix-anim .sentix-rating, .sentix-anim .sentix-status-dots span { animation: none; }
+  .sentix-message-list { scroll-behavior: auto; }
+}
 
 /* UI block cards (text_input / options / attachment_request / download_artifact) */
 .sentix-card { max-width: 76%; background: var(--sentix-surface); border: 1px solid var(--sentix-border); border-radius: 12px; padding: 10px 12px; }
@@ -204,6 +246,9 @@ export const WIDGET_STYLES = `
 .sentix-bubble-hint { font-size: calc(var(--sentix-hint-size) + 1px); color: var(--sentix-hint-color); margin-top: 4px; }
 .sentix-card-form { display: flex; align-items: center; gap: 8px; background: var(--sentix-surface-muted); border-radius: 8px; padding: 6px 6px 6px 10px; }
 .sentix-card-form-multiline { align-items: flex-end; }
+.sentix-card-form, .sentix-form-control, .sentix-combo-box, .sentix-rating-feedback { border: 1px solid transparent; transition: border-color .15s ease, box-shadow .15s ease; }
+.sentix-card-form:hover, .sentix-form-control:hover, .sentix-combo-box:hover, .sentix-rating-feedback:hover { border-color: color-mix(in oklch, var(--sentix-primary, #6D5EF5) 45%, transparent); }
+.sentix-card-form:focus-within, .sentix-form-control:focus-within, .sentix-combo-box:focus-within, .sentix-rating-feedback:focus { border-color: var(--sentix-primary, #6D5EF5); box-shadow: 0 0 0 3px color-mix(in oklch, var(--sentix-primary, #6D5EF5) 20%, transparent); }
 .sentix-card-input { flex: 1; font-size: 13px; color: var(--sentix-text); }
 .sentix-card-select { flex: 1; min-width: 0; font-size: 13px; color: var(--sentix-text); background: transparent; border: 0; outline: none; text-overflow: ellipsis; cursor: pointer; }
 .sentix-card-select:disabled { cursor: default; opacity: .8; }
@@ -327,6 +372,10 @@ export const WIDGET_STYLES = `
 .sentix-composer { display: flex; align-items: flex-end; gap: 8px; padding: 12px 14px; }
 .sentix-composer-input-wrap { flex: 1; display: flex; align-items: flex-end; background: var(--sentix-surface-muted); border: 1px solid transparent; border-radius: 20px; padding: 9px 14px; }
 .sentix-composer-locked { border: 1px dashed var(--sentix-border); }
+/* Hover and focus (click or Tab) both show on the input, which is the element that has no outline of its own. */
+.sentix-composer-input-wrap { transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease; }
+.sentix-composer-input-wrap:not(.sentix-composer-locked):hover { border-color: color-mix(in oklch, var(--sentix-primary, #6D5EF5) 45%, transparent); }
+.sentix-composer-input-wrap:not(.sentix-composer-locked):focus-within { border-color: var(--sentix-primary, #6D5EF5); background: var(--sentix-surface); box-shadow: 0 0 0 3px color-mix(in oklch, var(--sentix-primary, #6D5EF5) 20%, transparent); }
 .sentix-composer-input { width: 100%; font-size: 13px; }
 .sentix-composer-input:disabled { color: var(--sentix-text-muted); }
 /* Grows with content up to COMPOSER_MAX_VISIBLE_LINES (Composer.tsx sets an explicit pixel
@@ -365,9 +414,9 @@ export const WIDGET_STYLES = `
 /** Idempotent — safe to call once per widget instance even when several instances share a page,
  *  guarded by a fixed element id so the stylesheet is only ever injected once. */
 export function injectStyles(): void {
-   if (document.getElementById("chatbot-widget-styles")) return;
+   if (document.getElementById("sentix-widget-styles")) return;
    const style = document.createElement("style");
-   style.id = "chatbot-widget-styles";
+   style.id = "sentix-widget-styles";
    style.textContent = WIDGET_STYLES;
    document.head.appendChild(style);
 }

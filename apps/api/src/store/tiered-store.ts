@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Store, TieredStoreOptions } from "@sentix-ai/types";
 import { openSqlite } from "./sqlite.js";
 
-const DEFAULT_SQLITE_PATH = ".chatbot/store.sqlite";
+const DEFAULT_SQLITE_PATH = ".sentix/store.sqlite";
 const DEFAULT_MAX_MEMORY_ENTRIES = 10_000;
 
 const SCHEMA = `

@@ -1,8 +1,8 @@
 import type { ConversationId, TurnId, ToolCallId } from "@sentix-ai/protocol";
 
 /**
- * Server-side observability surface returned by `createChatbotServer()` (see
- * `ChatbotServer.on`/`off` on `backend-config.ts`) — the backend-runtime counterpart to the
+ * Server-side observability surface returned by `createSentixServer()` (see
+ * `SentixServer.on`/`off` on `backend-config.ts`) — the backend-runtime counterpart to the
  * widget's own `chatbot.on`/`off` (`widget-api.ts`/`widget-events.ts`). Two places in
  * the design doc assume a customer has *some* way to observe something server-side
  * without this existing anywhere yet: "## Rating & conversation close" ("event-only ... whether
@@ -75,7 +75,7 @@ export interface ServerEventMap {
    */
   promptExchange: PromptExchangeEventPayload;
   /**
-   * Guided mode only (`createGuidedServer`): fires once per turn after the engine decided which
+   * Guided mode only (`createSentixGuidedServer`): fires once per turn after the engine decided which
    * node to show, saying how the user's input was interpreted. Useful to see which free-text
    * phrases fail to match (`matchedBy: "none"`) and should become `phrases` in the flow.
    */

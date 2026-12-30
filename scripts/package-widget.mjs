@@ -8,11 +8,11 @@
  *    supply-chain integrity" and its "### Implementation" subsection. `sentix-ai`
  *    (`apps/api`) is the single package a customer ever `npm install`s or points a CDN
  *    `<script src>` at (the design doc → "# Usage") — but the widget (`apps/ui`) is a
- *    completely separate Turbo workspace, built by Vite into `apps/ui/dist/chatbot.js`, an IIFE
+ *    completely separate Turbo workspace, built by Vite into `apps/ui/dist/sentix.js`, an IIFE
  *    bundle with zero knowledge of `apps/api`. Copying that one file into `apps/api/dist/
- *    chatbot.js` is what lets an npm-supported CDN (jsDelivr, unpkg) serve it straight out of the
+ *    sentix.js` is what lets an npm-supported CDN (jsDelivr, unpkg) serve it straight out of the
  *    published package by path — nothing backend-specific needs to happen for
- *    `.../sentix-ai@<version>/dist/chatbot.js` to resolve. This script also computes the
+ *    `.../sentix-ai@<version>/dist/sentix.js` to resolve. This script also computes the
  *    Subresource Integrity hash the architecture doc commits to publishing alongside every
  *    release.
  * 2. **The compliance docs** (`docs/privacy-policy-guidance.md`, `docs/guardrails-options.md`,
@@ -53,16 +53,16 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
-const widgetSource = join(repoRoot, "apps/ui/dist/chatbot.js");
+const widgetSource = join(repoRoot, "apps/ui/dist/sentix.js");
 const apiDistDir = join(repoRoot, "apps/api/dist");
-const widgetDest = join(apiDistDir, "chatbot.js");
-const sriDest = join(apiDistDir, "chatbot.js.sri");
+const widgetDest = join(apiDistDir, "sentix.js");
+const sriDest = join(apiDistDir, "sentix.js.sri");
 /** The same bytes under the name jsDelivr expects for a minified build. Vite has already minified
- *  `chatbot.js`, so nothing is transformed. Shipping the file ourselves means jsDelivr serves it
- *  as published instead of generating its own `chatbot.min.js` with whatever Terser version it
+ *  `sentix.js`, so nothing is transformed. Shipping the file ourselves means jsDelivr serves it
+ *  as published instead of generating its own `sentix.min.js` with whatever Terser version it
  *  runs that day, which would silently break a consumer's SRI hash (B11). */
-const minDest = join(apiDistDir, "chatbot.min.js");
-const minSriDest = join(apiDistDir, "chatbot.min.js.sri");
+const minDest = join(apiDistDir, "sentix.min.js");
+const minSriDest = join(apiDistDir, "sentix.min.js.sri");
 const docsSource = join(repoRoot, "docs");
 const docsDest = join(repoRoot, "apps/api/docs");
 
@@ -100,7 +100,7 @@ if (process.argv.includes("--cleanup")) {
 }
 
 /** Fails loudly with a one-line fix rather than silently publishing a package missing (or
- *  carrying a stale) `chatbot.js` — a customer who npm-installs `sentix-ai` and gets a 404
+ *  carrying a stale) `sentix.js` — a customer who npm-installs `sentix-ai` and gets a 404
  *  loading the widget from their CDN has no way to diagnose that from their side. */
 function requireBuilt(path, hint) {
   if (!existsSync(path)) {
@@ -147,9 +147,9 @@ writeFileSync(minSriDest, `${sri}\n`);
 
 const { name, version } = JSON.parse(readFileSync(join(repoRoot, "apps/api/package.json"), "utf8"));
 
-console.log(`[package-widget] copied apps/ui/dist/chatbot.js -> apps/api/dist/chatbot.js`);
-console.log(`[package-widget] copied it again as apps/api/dist/chatbot.min.js (the file the CDN serves as-is)`);
-console.log(`[package-widget] SRI hash written to apps/api/dist/chatbot.js.sri and chatbot.min.js.sri`);
+console.log(`[package-widget] copied apps/ui/dist/sentix.js -> apps/api/dist/sentix.js`);
+console.log(`[package-widget] copied it again as apps/api/dist/sentix.min.js (the file the CDN serves as-is)`);
+console.log(`[package-widget] SRI hash written to apps/api/dist/sentix.js.sri and sentix.min.js.sri`);
 console.log(`[package-widget] copied docs/ -> apps/api/docs/`);
 console.log(`[package-widget] vendored ${vendoredPackages.map((p) => "@sentix-ai/" + p).join(", ")} into apps/api/node_modules`);
 console.log("");
@@ -157,6 +157,6 @@ console.log("Recommended <script> tag for this release (version-pinned, SRI-veri
 console.log('the design doc → "## Widget distribution & supply-chain integrity"):');
 console.log("");
 console.log(
-  `<script src="https://cdn.jsdelivr.net/npm/${name}@${version}/dist/chatbot.min.js" ` +
+  `<script src="https://cdn.jsdelivr.net/npm/${name}@${version}/dist/sentix.min.js" ` +
     `integrity="${sri}" crossorigin="anonymous"></script>`,
 );

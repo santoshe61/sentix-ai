@@ -9,7 +9,7 @@ point.
 
 ## The one sentence that matters most
 
-**This is a self-hosted framework, not a hosted service.** `createChatbotServer()` runs inside
+**This is a self-hosted framework, not a hosted service.** `createSentixServer()` runs inside
 *your* infrastructure; tools execute in-process against *your* own APIs. We never operate
 multi-tenant infrastructure and never see your traffic. That single fact is why most of what
 follows reads as "the framework does X, you're responsible for Y" — there is no vendor-side
@@ -181,7 +181,7 @@ it's actually a per-replica one.
 
 ## Pre-launch checklist
 
-Mirrors the severity model `createChatbotServer()`'s own startup validation pass already applies
+Mirrors the severity model `createSentixServer()`'s own startup validation pass already applies
 (the design doc → "## Startup-time configuration validation") — these are the
 `console.error`-tier items you should never actually ship with, plus a few operational items this
 doc adds on top:

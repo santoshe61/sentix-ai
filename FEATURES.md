@@ -18,9 +18,9 @@ Everything is released as one npm package, [`sentix-ai`](https://www.npmjs.com/p
 
 1. [How the pieces fit](#1-how-the-pieces-fit)
 2. [Install and quick start](#2-install-and-quick-start)
-3. [AI mode: `createChatbotServer`](#3-ai-mode-createchatbotserver)
+3. [AI mode: `createSentixServer`](#3-ai-mode-createsentixserver)
 4. [Tools](#4-tools)
-5. [Guided mode: `createGuidedServer` (no LLM)](#5-guided-mode-createguidedserver-no-llm)
+5. [Guided mode: `createSentixGuidedServer` (no LLM)](#5-guided-mode-createsentixguidedserver-no-llm)
 6. [Who is calling: authentication and conversation ownership](#6-who-is-calling-authentication-and-conversation-ownership)
 7. [Conversation history and storage](#7-conversation-history-and-storage)
 8. [Attachments](#8-attachments)
@@ -43,8 +43,8 @@ Everything is released as one npm package, [`sentix-ai`](https://www.npmjs.com/p
 ```text
  browser                              your server (Node >= 22.5)
 ┌──────────────────┐   HTTPS / SSE   ┌──────────────────────────────────────────────┐
-│ widget           │ ──────────────▶ │ createChatbotServer()  or  createGuidedServer() │
-│ (dist/chatbot.js │ ◀────────────── │   Execution / Security Gateway                  │
+│ widget           │ ──────────────▶ │ createSentixServer()  or  createSentixGuidedServer() │
+│ (dist/sentix.js │ ◀────────────── │   Execution / Security Gateway                  │
 │  from npm CDN)   │                 │   Agent Runtime (AI)   |   Flow engine (rules)  │
 └──────────────────┘                 │   Store  ·  StorageAdaptor  ·  your tools       │
  WhatsApp ── webhook ──────────────▶ │   Web channel  ·  WhatsApp channel              │
@@ -52,8 +52,8 @@ Everything is released as one npm package, [`sentix-ai`](https://www.npmjs.com/p
 ```
 
 - **Two ways to answer, one widget and one protocol.**
-  - *AI mode* (`createChatbotServer`) calls a language model that can use your tools.
-  - *Guided mode* (`createGuidedServer`) walks a fixed menu tree you define: no model, no API key,
+  - *AI mode* (`createSentixServer`) calls a language model that can use your tools.
+  - *Guided mode* (`createSentixGuidedServer`) walks a fixed menu tree you define: no model, no API key,
     no per-message cost.
   - Both speak the same Chat Protocol and the same widget, so you can start with rules and move to
     AI without touching the page.
@@ -79,9 +79,9 @@ npm install @ai-sdk/openai
 ```ts
 import http from "node:http";
 import { openai } from "@ai-sdk/openai";
-import { createChatbotServer } from "sentix-ai";
+import { createSentixServer } from "sentix-ai";
 
-const bot = createChatbotServer({
+const bot = createSentixServer({
   tools: [],
   systemPrompt: "You are a helpful support assistant.",
   ai: { model: openai("gpt-4o") },
@@ -97,7 +97,7 @@ http.createServer(bot.handler).listen(3000);
 <script src="https://cdn.jsdelivr.net/npm/sentix-ai@0.0.1/dist/chatbot.min.js"
         integrity="sha384-..." crossorigin="anonymous"></script>
 <script>
-  new window.Chatbot({
+  new window.SentixAI({
     identity: { name: "Acme Support" },
     connection: { apiUrl: "https://bot.example.com" },
     appearance: {},
@@ -106,7 +106,7 @@ http.createServer(bot.handler).listen(3000);
 ```
 
 - Pin an exact version in the URL, and add the SRI `integrity` hash published with that release
-  (`dist/chatbot.min.js.sri` in the package). A floating "latest" URL is a supply-chain risk, because
+  (`dist/sentix.min.js.sri` in the package). A floating "latest" URL is a supply-chain risk, because
   this script runs on your visitors' pages.
 - `connection.apiUrl` is the only required widget setting beyond the agent's name. With an empty
   `apiUrl` the widget shows a "not set up" notice and sends nothing.
@@ -115,16 +115,16 @@ The package has four entry points:
 
 | Import | What it gives you |
 |---|---|
-| `sentix-ai` | `createChatbotServer` |
-| `sentix-ai/guided` | `createGuidedServer`, `createBuiltinMatcher`, `validateFlow`, `normalizeText` and the guided defaults. Does not load `ai` or `zod`. |
-| `sentix-ai/types` | `defineTool` and every TypeScript contract: `ToolDefinition`, `Store`, `StorageAdaptor`, `ChannelAdapter`, `VerifyAuth`, `GuidedFlow`, the config shapes |
+| `sentix-ai` | `createSentixServer` |
+| `sentix-ai/guided` | `createSentixGuidedServer`, `createBuiltinMatcher`, `validateFlow`, `normalizeText` and the guided defaults. Does not load `ai` or `zod`. |
+| `sentix-ai/types` | `defineSentixTool` and every TypeScript contract: `ToolDefinition`, `Store`, `StorageAdaptor`, `ChannelAdapter`, `VerifyAuth`, `GuidedFlow`, the config shapes |
 | `sentix-ai/protocol` | The Chat Protocol types (events, identifiers, UI blocks) and `estimateTokens` |
 
 ---
 
-## 3. AI mode: `createChatbotServer`
+## 3. AI mode: `createSentixServer`
 
-`createChatbotServer(config)` returns `{ handler, on, off }`. `handler` is a plain
+`createSentixServer(config)` returns `{ handler, on, off }`. `handler` is a plain
 `http.RequestListener`; `on`/`off` subscribe to [server events](#15-observability-events).
 
 ### Configuration reference
@@ -179,15 +179,15 @@ depth, not guarantees: see [`docs/security-threat-model.md`](docs/security-threa
 
 ## 4. Tools
 
-A tool is a typed action the model can call, written with `defineTool`.
+A tool is a typed action the model can call, written with `defineSentixTool`.
 
 ### 4.1 Defining a tool
 
 ```ts
 import { z } from "zod";
-import { defineTool } from "sentix-ai/types";
+import { defineSentixTool } from "sentix-ai/types";
 
-const getDuesStatus = defineTool({
+const getDuesStatus = defineSentixTool({
   name: "getDuesStatus",
   description: "Looks up a member's outstanding dues by member id.",
   inputSchema: z.object({ memberId: z.string() }),
@@ -249,7 +249,7 @@ With a large tool set, a smaller prompt is cheaper and more accurate. `suggestTo
 every turn, before `verifyAuth`, so it only sees the raw token.
 
 ```ts
-createChatbotServer({
+createSentixServer({
   // ...
   suggestTools: async (message, { conversationId, turnId, token }) => {
     if (/invoice|bill/i.test(message)) {
@@ -265,16 +265,16 @@ It fails open: a thrown error or `null` means all tools stay available and the t
 
 ---
 
-## 5. Guided mode: `createGuidedServer` (no LLM)
+## 5. Guided mode: `createSentixGuidedServer` (no LLM)
 
 A fixed tree of choices. It needs no API key and costs nothing per message. It uses the same
 endpoints and the same widget as AI mode.
 
 ```ts
 import http from "node:http";
-import { createGuidedServer } from "sentix-ai/guided";
+import { createSentixGuidedServer } from "sentix-ai/guided";
 
-const bot = createGuidedServer({
+const bot = createSentixGuidedServer({
   flow: {
     start: "start",
     onUnmatched: "start",
@@ -388,7 +388,7 @@ and how the input was read, one of `selection`, `label`, `command`, `phrase`, `f
 `verifyAuth` is optional and the same for both modes.
 
 ```ts
-createChatbotServer({
+createSentixServer({
   // ...
   verifyAuth: async (token, { conversationId }) => {
     if (!token) return null;                       // anonymous visitor
@@ -462,7 +462,7 @@ interface Store {
 ```
 
 - **Default:** a tiered store, in memory and written through to a sqlite file at
-  `.chatbot/store.sqlite`. State survives a restart on the same disk. Tune with
+  `.sentix/store.sqlite`. State survives a restart on the same disk. Tune with
   `store: { maxMemoryEntries, sqliteFilePath }`.
 - **Several processes:** pass your own shared `Store` (Redis, for example). A ready-to-copy Redis
   `Store` is in the README's guided mode section. The server warns at startup when rate limits are
@@ -478,7 +478,7 @@ block). There is no standing attach button, so nobody can upload things speculat
 ### Backend: `processAttachment`
 
 ```ts
-createChatbotServer({
+createSentixServer({
   // ...
   processAttachment: async (file, ctx) => {
     // file: { filename, mimeType, size, data: Uint8Array }
@@ -531,10 +531,10 @@ retrying at lower quality if too large) before upload.
 
 ## 9. Guardrails
 
-All under `guardrails` on `createChatbotServer`.
+All under `guardrails` on `createSentixServer`.
 
 ```ts
-createChatbotServer({
+createSentixServer({
   // ...
   guardrails: {
     executionLimits: { maxUserInputTokens: 2500, maxResponseTokens: 4000, maxToolCallIterations: 20 },
@@ -596,7 +596,7 @@ The full options are discussed in [`docs/guardrails-options.md`](docs/guardrails
 security: {
   allowedOrigins: ["https://your-site.example"], // or "*" for an intentionally public bot
   trustedProxy: 1,                                // behind one load balancer
-  transcriptSigningSecret: process.env.CHATBOT_SIGNING_SECRET,
+  transcriptSigningSecret: process.env.SENTIX_SIGNING_SECRET,
 }
 ```
 
@@ -676,7 +676,7 @@ On by default. Routes served by `handler` (mounted or standalone):
 ### WhatsApp (Meta Cloud API)
 
 ```ts
-createChatbotServer({
+createSentixServer({
   // ...
   storageAdaptor: myStorageAdaptor, // strongly recommended
   whatsapp: {
@@ -703,7 +703,7 @@ createChatbotServer({
   a translated flow does not show English controls. A reply is read against the translated word and the
   English one. See `guides/localising-a-guided-flow.md`.
 - Text and media both work; media goes through `processAttachment`. The same `whatsapp` object also
-  works on `createGuidedServer`, so a guided flow answers on WhatsApp too.
+  works on `createSentixGuidedServer`, so a guided flow answers on WhatsApp too.
 - Rich blocks are downgraded to WhatsApp message types: reply buttons for up to 3 short options, a
   list (with each option's description) for up to 10, numbered text for more or for `multiple`, a URL
   button for `link_button`, an image or video message for `media` (a video service's page goes out as a
@@ -762,13 +762,13 @@ http.createServer(bot.handler).listen(3000);
 A bootstrap script loads a config module and listens for you:
 
 ```bash
-CHATBOT_CONFIG_PATH=./chatbot.config.js PORT=3000 \
+SENTIX_CONFIG_PATH=./sentix.config.js PORT=3000 \
   node node_modules/sentix-ai/dist/standalone/bootstrap.js
 ```
 
-The config module's default export is a `ChatbotServerConfig`, or a (possibly async) function
+The config module's default export is a `SentixServerConfig`, or a (possibly async) function
 returning one. A ready Docker setup is in the package under `standalone-template/` (`Dockerfile`,
-`.dockerignore`, `chatbot.config.example.js`, a README):
+`.dockerignore`, `sentix.config.example.js`, a README):
 
 ```bash
 docker build -t my-chatbot .
@@ -782,10 +782,10 @@ config imports.
 
 ## 13. The widget
 
-Loaded from the CDN (`window.Chatbot`). The configuration is grouped:
+Loaded from the CDN (`window.SentixAI`). The configuration is grouped:
 
 ```js
-const chatbot = new window.Chatbot({
+const chatbot = new window.SentixAI({
   identity:   { name: "Acme Support", description: "Ask us anything", avatar: "https://.../a.png" },
   connection: { apiUrl: "https://bot.example.com" },
   appearance: { theme: "auto", primaryColor: "#0a7", position: "bottom-right", mode: "floating" },
@@ -798,7 +798,7 @@ const chatbot = new window.Chatbot({
 
 | Group | Option | Default | What it does |
 |---|---|---|---|
-| `identity` | `name` (required), `description`, `avatar` | | Shown in the header. |
+| `identity` | `name` (required), `description`, `avatar` | | Shown in the header (name, subtitle) and beside every bot message. `avatar` is an image URL, a `data:` URI or an inline `<svg>` string. |
 | `connection` | `apiUrl` (required) | | Backend base URL. Empty shows a "not set up" notice. |
 | `appearance` | `theme` | | `"light"`, `"dark"`, `"auto"`. |
 | | `primaryColor` | | Accent color (set in JavaScript; no CSS variable yet). Other colours: see Theming below. |
@@ -806,15 +806,19 @@ const chatbot = new window.Chatbot({
 | | `mode` | `"floating"` | `"floating"` (popup) or `"embedded"` (fills a container). |
 | | `autoInit` | `true` | Initialize on construction. Set `false` to call `init()` yourself. |
 | | `mount` | `true` | Mount into `<body>` on init. Set `false` and call `mount(selector)`. |
+| | `chatIcon` | chat bubble | The icon on the floating launcher: an image URL, a `data:` URI or an inline `<svg>` string (drawn as an image, so a script in it never runs). |
+| | `animations` | `true` | Messages sliding in, typing dots, popup and launcher pop-in. Always off for visitors who prefer reduced motion. |
 | `features` | `rating`, `feedback` | | Rating prompt when a chat ends, with optional comment. |
 | | `attachments` | | See [section 8](#8-attachments). |
 | | `lockInputOnceUserResponded` | `true` | One reply out at a time. `false` lets users send several messages while the bot is working. |
 | | `lockInputOnFormRequest` | `true` | Locks the composer while a bot question (`text_input`, `options`) is unanswered. |
-| | `confirmEndChat` | `true` | Confirm prompt before the header's end-chat control ends the conversation. |
+| | `showEndChatOnClose` | `true` | The header's close button asks "Hide popup or End chat?". `false`: it only hides the popup. |
+| | `confirmBeforeEndingChat` | `false` | After "End chat", ask "Keep chatting or End chat?" first. |
+| | `closeDelayAfterEnd` | `3` | Seconds after a chat ended (after the rating is submitted, or at the end when `rating` is `false`) before the floating popup hides itself. `0` hides at once, a negative number never hides it. |
 | | `signals.builtIn` | none | Which built-in `sentix.*` signals the widget applies itself: a list of names (`"sentix.locale"`, `"sentix.auth"`) or `true` for all. Default: signals only reach your listeners. |
 | | `startOnOpen` | `false` | Sends one silent start turn on first open, including a window that starts open. Use with guided mode. |
 | `i18n` | `locale` | browser locale | Sent with each turn so the model answers in that language. |
-| | `strings` | built-in English | Override copy. Known keys: `composerPlaceholder`, `greeting`, `endChatWarning`, `formPendingPlaceholder`, `retryLabel`, `configErrorMessage`, `linkButtonBlocked`, `combineNonImage`, `combineTooLarge`, and for the location card `locationShare`, `locationFinding`, `locationFound`, `locationSend`, `locationRetry`, `locationSkip`, `locationSharedText`, `locationAddressPlaceholder`, `locationDenied`, `locationUnavailable`, `locationTimeout`, `locationUnsupported`, and for the form card `formSubmit`, `formSkip`, `formSubmittedText`, `formWhatsAppOnly`. Unknown keys are ignored. |
+| | `strings` | built-in English | Override copy. Known keys: `composerPlaceholder`, `composerWaiting` (`{name}`), `greeting`, `endChatWarning`, `closePromptMessage`, `hidePopup`, `endChat`, `keepChatting`, `formPendingPlaceholder`, `sendLabel`, `sendTooLong`, `typingLabel`, `launcherLabel`, `closeLabel`, `maximizeLabel`, `restoreLabel`, `statusDefault` (the subtitle when `identity.description` is unset), `ratingPrompt`, `ratingThanks`, `ratingFeedbackPlaceholder`, `ratingSubmit`, `ratingStar` / `ratingStars` (`{n}`), `retryLabel`, `configErrorMessage`, `linkButtonBlocked`, `combineNonImage`, `combineTooLarge`, and for the location card `locationShare`, `locationFinding`, `locationFound`, `locationSend`, `locationRetry`, `locationSkip`, `locationSharedText`, `locationAddressPlaceholder`, `locationDenied`, `locationUnavailable`, `locationTimeout`, `locationUnsupported`, and for the form card `formSubmit`, `formSkip`, `formSubmittedText`, `formWhatsAppOnly`. Unknown keys are ignored. |
 
 If you do not set `i18n.strings.greeting`, the opening bubble is random (Hi, Hello, Hey, or a
 time-of-day greeting that fits the visitor's local time). With `startOnOpen` on, the random one is
@@ -1090,7 +1094,7 @@ bot.on("guidedStep", (g) => flowStats(g));     // guided mode only
 
 | Skill | Generates |
 |---|---|
-| `create-tool` | A customer tool with `defineTool` |
+| `create-tool` | A customer tool with `defineSentixTool` |
 | `create-storage-adaptor` | A `StorageAdaptor` for a given database |
 | `create-channel-adapter` | A `ChannelAdapter` for a new channel |
 | `create-flow` | A guided-mode `GuidedFlow` |
@@ -1116,7 +1120,7 @@ repository's own tooling reads:
 
 | Variable | Used by | Purpose |
 |---|---|---|
-| `CHATBOT_CONFIG_PATH` | Standalone bootstrap | Path to the config module. Default `./chatbot.config.js`. |
+| `SENTIX_CONFIG_PATH` | Standalone bootstrap | Path to the config module. Default `./sentix.config.js`. |
 | `PORT` | Standalone bootstrap | Listen port. Default `3000`. |
 | `DEV_MODEL_PROVIDER`, `DEV_MODEL_NAME`, `DEV_MODEL_SECRET_KEY` | `npm run dev` in the repo | Pick a real model for local development (`openai` or `groq`). Put them in `apps/api/.env` (gitignored). Unset means a mock model. |
 | `PORT`, `VITE_API_URL`, `VITE_GUIDED` | `npm run dev`, `npm run dev:guided` | Local development only |

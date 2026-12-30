@@ -29,7 +29,7 @@ output.
    - Scaffolding for a customer's own app (their own backend, per the design doc →
      `# Use cases`) → ask for the target path directly; there is no
      fixed convention outside this repo, since `StorageAdaptor` is meant to be authored
-     wherever `createChatbotServer()` is called.
+     wherever `createSentixServer()` is called.
 3. **Connection details it needs** (connection string / client instance passed in, table or
    collection naming) — enough to write a real constructor signature, not a stub with `any`.
 

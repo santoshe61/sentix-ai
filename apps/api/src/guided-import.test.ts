@@ -37,7 +37,7 @@ describe("sentix-ai/guided import graph", () => {
     const result = importWithBlockedModules(entry);
     assert.equal(result.status, 0, result.output);
     assert.match(result.output, /LOADED:/);
-    for (const name of ["createGuidedServer", "validateFlow", "GuidedFlowError", "createBuiltinMatcher"]) {
+    for (const name of ["createSentixGuidedServer", "validateFlow", "GuidedFlowError", "createBuiltinMatcher"]) {
       assert.ok(result.output.includes(name), `missing export ${name}: ${result.output}`);
     }
   });

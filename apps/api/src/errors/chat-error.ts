@@ -104,6 +104,6 @@ export const GENERIC_ERROR_MESSAGE = "Something went wrong. Please try again.";
  */
 export function toChatError(caught: unknown): ChatError {
   if (caught instanceof ChatRuntimeError) return caught.chatError;
-  console.error("[chatbot] unhandled error (hidden from the user):", caught);
+  console.error("[sentix] unhandled error (hidden from the user):", caught);
   return internalError("unhandled", GENERIC_ERROR_MESSAGE).chatError;
 }

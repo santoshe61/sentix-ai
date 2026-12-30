@@ -52,7 +52,7 @@ import { mergeGuidedStrings } from "./strings.js";
  *
  * The engine is transport-agnostic on purpose. It takes already-verified input
  * (`GuidedTurnInput`) and writes plain `ChatEvent`s through a callback; the HTTP entry point
- * (`createGuidedServer`) owns request parsing, authentication, sequencing and streaming.
+ * (`createSentixGuidedServer`) owns request parsing, authentication, sequencing and streaming.
  *
  * Interpretation order for one turn (see the guided-mode design doc section 4):
  *  1. a tapped option's machine value (`selection`),
@@ -141,7 +141,7 @@ export interface GuidedEngineOptions<TAuthUser> {
   keyPrefix?: string;
   /** How long a per-conversation turn lock lives if the process dies mid-turn. Default 30. */
   lockTtlSeconds?: number;
-  /** Called once per finished turn; `createGuidedServer` forwards it as the `guidedStep` event. */
+  /** Called once per finished turn; `createSentixGuidedServer` forwards it as the `guidedStep` event. */
   onStep?: (step: GuidedStepEventPayload) => void;
   /** Clock override for tests. */
   now?: () => number;
@@ -292,7 +292,7 @@ export class GuidedEngine<TAuthUser = unknown> {
       const overrides = await this.stringsResolver({ locale: input.locale, authUser: input.authUser, conversationId: input.conversationId });
       return mergeGuidedStrings(this.strings, overrides);
     } catch (caught) {
-      console.error("[chatbot] the guided `strings` resolver failed; using the default texts for this turn:", caught);
+      console.error("[sentix] the guided `strings` resolver failed; using the default texts for this turn:", caught);
       return this.strings;
     }
   }
@@ -892,13 +892,13 @@ export class GuidedEngine<TAuthUser = unknown> {
   private emitMedia(run: TurnRun<TAuthUser>, blocks: GuidedMedia[] | undefined): void {
     if (blocks === undefined || blocks === null) return;
     if (!Array.isArray(blocks)) {
-      console.warn("[chatbot] guided flow: \"media\" must be an array; ignored.");
+      console.warn("[sentix] guided flow: \"media\" must be an array; ignored.");
       return;
     }
     let shown = 0;
     for (const raw of blocks) {
       if (shown >= MAX_MEDIA_PER_RESULT) {
-        console.warn(`[chatbot] guided flow: more than ${MAX_MEDIA_PER_RESULT} media blocks; the rest are dropped.`);
+        console.warn(`[sentix] guided flow: more than ${MAX_MEDIA_PER_RESULT} media blocks; the rest are dropped.`);
         break;
       }
       shown += 1;
@@ -907,7 +907,7 @@ export class GuidedEngine<TAuthUser = unknown> {
         run.emit({ type: "ui", block });
         continue;
       }
-      console.warn("[chatbot] guided flow: a media block was refused (needs type image|video and an https url without credentials); sending its fallback text.");
+      console.warn("[sentix] guided flow: a media block was refused (needs type image|video and an https url without credentials); sending its fallback text.");
       const text = typeof raw?.fallback === "string" && raw.fallback !== "" ? raw.fallback : typeof raw?.caption === "string" ? raw.caption : "";
       if (text !== "") run.emit({ type: "text", content: text });
     }
@@ -1102,7 +1102,7 @@ export class GuidedEngine<TAuthUser = unknown> {
         const custom = await this.describeIssue(issue, { ...this.context(run), block });
         if (typeof custom === "string" && custom !== "") return custom;
       } catch (caught) {
-        console.error("[chatbot] guided `describeIssue` failed; using the default wording:", caught);
+        console.error("[sentix] guided `describeIssue` failed; using the default wording:", caught);
       }
     }
     // The file request's two limits have their own wording in `GuidedStrings`.

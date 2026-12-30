@@ -2,9 +2,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { ChatEvent, ChatStreamMessage, ChatTurnRequest } from "@sentix-ai/protocol";
 import { GUIDED_START_VALUE } from "@sentix-ai/protocol";
-import type { ChatbotConfigOptions } from "@sentix-ai/types";
+import type { SentixConfigOptions } from "@sentix-ai/types";
 import type { Transport } from "./transport/types.js";
-import { ChatbotWidgetImpl } from "./widget.js";
+import { SentixWidgetImpl } from "./widget.js";
 
 /**
  * Widget-side behaviour for guided mode and the R5 / retry fixes. Like `widget-attachments.test.ts`,
@@ -32,9 +32,9 @@ class FakeTransport implements Transport {
   }
 }
 
-function makeWidget(configOverrides: Partial<ChatbotConfigOptions> = {}): { widget: ChatbotWidgetImpl; transport: FakeTransport } {
+function makeWidget(configOverrides: Partial<SentixConfigOptions> = {}): { widget: SentixWidgetImpl; transport: FakeTransport } {
   const transport = new FakeTransport();
-  const widget = new ChatbotWidgetImpl(
+  const widget = new SentixWidgetImpl(
     {
       identity: { name: "Bot" },
       connection: { apiUrl: "http://localhost" },
@@ -47,7 +47,7 @@ function makeWidget(configOverrides: Partial<ChatbotConfigOptions> = {}): { widg
 }
 
 /** Puts an `options` block in the transcript the way a `ui` event would, and returns its item id. */
-function showOptions(widget: ChatbotWidgetImpl, transport: FakeTransport, multiple = false): string {
+function showOptions(widget: SentixWidgetImpl, transport: FakeTransport, multiple = false): string {
   widget.submitUserText("hi");
   const turnId = transport.calls[transport.calls.length - 1].turnId;
   transport.emit(turnId, {
@@ -69,7 +69,7 @@ function showOptions(widget: ChatbotWidgetImpl, transport: FakeTransport, multip
   return block.id;
 }
 
-describe("ChatbotWidgetImpl — selection on option tap", () => {
+describe("SentixWidgetImpl — selection on option tap", () => {
   it("sends the tapped option's value as message.selection while the label stays the content", async () => {
     const { widget, transport } = makeWidget();
     const blockId = showOptions(widget, transport);
@@ -115,7 +115,7 @@ describe("ChatbotWidgetImpl — selection on option tap", () => {
   });
 });
 
-describe("ChatbotWidgetImpl — FormEvent answered runs first and may change the answer", () => {
+describe("SentixWidgetImpl — FormEvent answered runs first and may change the answer", () => {
   it("reports the raw answer before anything is sent or locked, and sends what a listener changed", async () => {
     const { widget, transport } = makeWidget();
     const blockId = showOptions(widget, transport);
@@ -207,9 +207,9 @@ describe("ChatbotWidgetImpl — FormEvent answered runs first and may change the
   });
 });
 
-describe("ChatbotWidgetImpl — reviewFiles", () => {
+describe("SentixWidgetImpl — reviewFiles", () => {
   /** Puts an `attachment_request` in the transcript and returns its item id. */
-  function showUpload(widget: ChatbotWidgetImpl, transport: FakeTransport, validations?: { max?: number; maxSizeMB?: number }): string {
+  function showUpload(widget: SentixWidgetImpl, transport: FakeTransport, validations?: { max?: number; maxSizeMB?: number }): string {
     widget.submitUserText("hi");
     const turnId = transport.calls[transport.calls.length - 1].turnId;
     transport.emit(turnId, { type: "ui", block: { kind: "attachment_request", label: "Photos", accept: "image", multiple: true, validations } });
@@ -256,7 +256,7 @@ describe("ChatbotWidgetImpl — reviewFiles", () => {
   });
 });
 
-describe("ChatbotWidgetImpl — features.startOnOpen", () => {
+describe("SentixWidgetImpl — features.startOnOpen", () => {
   it("sends one silent programmatic start turn on first open, with no user bubble", () => {
     const { widget, transport } = makeWidget({ features: { startOnOpen: true } });
 
@@ -302,7 +302,7 @@ describe("ChatbotWidgetImpl — features.startOnOpen", () => {
  * render step stubbed out, so the opening behaviour of a window that is already open at mount time
  * can be tested without a DOM library.
  */
-function withFakeDocument(widget: ChatbotWidgetImpl, body: () => void): void {
+function withFakeDocument(widget: SentixWidgetImpl, body: () => void): void {
   const fakeElement = (): Record<string, unknown> => ({
     style: {},
     appendChild: () => undefined,
@@ -329,7 +329,7 @@ function withFakeDocument(widget: ChatbotWidgetImpl, body: () => void): void {
   }
 }
 
-describe("ChatbotWidgetImpl — a window that is already open when it mounts (B9, B10)", () => {
+describe("SentixWidgetImpl — a window that is already open when it mounts (B9, B10)", () => {
   it("floating + autoInit + startOnOpen sends exactly one start turn at mount", () => {
     const { widget, transport } = makeWidget({ features: { startOnOpen: true } });
     // `makeWidget` turns autoInit off; the window itself must still begin open, as it does by default.
@@ -401,7 +401,7 @@ describe("ChatbotWidgetImpl — a window that is already open when it mounts (B9
   });
 });
 
-describe("ChatbotWidgetImpl — remembering a signed question (B5)", () => {
+describe("SentixWidgetImpl — remembering a signed question (B5)", () => {
   it("sends the backend's signed note about a ui block back with the next turn", () => {
     const { widget, transport } = makeWidget();
     widget.submitUserText("hi");
@@ -424,12 +424,12 @@ describe("ChatbotWidgetImpl — remembering a signed question (B5)", () => {
   });
 });
 
-describe("ChatbotWidgetImpl — R5 missing apiUrl", () => {
+describe("SentixWidgetImpl — R5 missing apiUrl", () => {
   it("shows a visible configuration error, locks the composer and never answers", () => {
     const originalError = console.error;
     console.error = () => {};
     try {
-      const widget = new ChatbotWidgetImpl({
+      const widget = new SentixWidgetImpl({
         identity: { name: "Bot" },
         connection: { apiUrl: "" },
         appearance: { autoInit: false, mount: false },
@@ -452,7 +452,7 @@ describe("ChatbotWidgetImpl — R5 missing apiUrl", () => {
     const originalError = console.error;
     console.error = () => {};
     try {
-      const widget = new ChatbotWidgetImpl({
+      const widget = new SentixWidgetImpl({
         identity: { name: "Bot" },
         connection: { apiUrl: "" },
         appearance: { autoInit: false, mount: false },
@@ -472,7 +472,7 @@ describe("ChatbotWidgetImpl — R5 missing apiUrl", () => {
   });
 });
 
-describe("ChatbotWidgetImpl — retry on a retryable error", () => {
+describe("SentixWidgetImpl — retry on a retryable error", () => {
   it("marks a retryable error and resends the same turn without a second user bubble", () => {
     const { widget, transport } = makeWidget();
     widget.submitUserText("where is my order");
@@ -550,7 +550,7 @@ describe("ChatbotWidgetImpl — retry on a retryable error", () => {
   });
 });
 
-describe("ChatbotWidgetImpl — telling the server to cancel (B7)", () => {
+describe("SentixWidgetImpl — telling the server to cancel (B7)", () => {
   it("cancels a turn that is still running when the conversation is reset, with the auth token", () => {
     const { widget, transport } = makeWidget();
     widget.setAuth("tok-1");

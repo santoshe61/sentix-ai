@@ -23,7 +23,7 @@ export interface HandshakeInfo {
   turnBudgetMs: number;
   /** `GatewayConfig.maxAttachmentRequestBytes`, defaulted if unset. */
   maxAttachmentRequestBytes: number;
-  /** Whether `ChatbotServerConfig.processAttachment` is configured — a widget could hide its
+  /** Whether `SentixServerConfig.processAttachment` is configured — a widget could hide its
    *  attachment affordance entirely when this is `false` rather than offering one that always
    *  fails server-side. */
   attachmentsEnabled: boolean;
@@ -31,7 +31,7 @@ export interface HandshakeInfo {
   moderationEnabled: boolean;
   /** Whether `GuardrailsConfig.topicScope` is set. Informational only. */
   topicScopeConfigured: boolean;
-  /** Whether `ChatbotServerConfig.storageAdaptor` is configured — server-held history mode. */
+  /** Whether `SentixServerConfig.storageAdaptor` is configured — server-held history mode. */
   serverHeldHistory: boolean;
 }
 

@@ -85,7 +85,7 @@ The engine writes a few sentences itself (did-you-mean, "I couldn't get that", t
 errors). Pass a function instead of an object and it is called at the start of every turn:
 
 ```ts
-createGuidedServer({
+createSentixGuidedServer({
   flow,
   strings: async ({ locale, authUser, conversationId }) => {
     const language = (await savedLanguage(authUser, conversationId)) ?? locale;
@@ -112,7 +112,7 @@ too large, ...) the engine says why in English by default. Word it yourself, per
 `describeIssue`:
 
 ```ts
-createGuidedServer({
+createSentixGuidedServer({
   flow,
   describeIssue: (issue, { locale, block }) => {
     if (locale !== "hi") return undefined;                 // undefined keeps the default wording
@@ -167,7 +167,7 @@ run: async (ctx) => {
 On the page, either let the widget apply it, or listen yourself, or both:
 
 ```js
-new window.Chatbot({
+new window.SentixAI({
   /* ... */
   features: { signals: { builtIn: ["sentix.locale"] } },  // later turns now carry the new locale
 });
@@ -184,7 +184,7 @@ On WhatsApp the channel adds words of its own around your text: the "Choose" but
 instructions. A translated flow would otherwise show English controls under translated text.
 
 ```ts
-createGuidedServer({
+createSentixGuidedServer({
   flow,
   whatsapp: {
     /* appSecret, accessToken, ... */

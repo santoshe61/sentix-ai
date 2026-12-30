@@ -89,7 +89,7 @@ export interface WhatsAppAdapterDeps {
   /** The `fetch` used for every Graph API call. Defaults to the global one; tests pass a fake. */
   fetchImpl?: typeof fetch;
   /** Same shape `server.ts` already builds for the Mounted adapter — one `runTurn` wrapper
-   *  closing over `createChatbotServer`'s config, reused unmodified for both hosting
+   *  closing over `createSentixServer`'s config, reused unmodified for both hosting
    *  surfaces/channels (the design doc → "## Channel adapters": "never a fork of the
    *  Agent Runtime"). */
   runTurn: (
@@ -360,7 +360,7 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
       const locale = await deps.whatsapp.resolveLocale(waPhoneNumber);
       return isLocaleTag(locale) ? locale : undefined;
     } catch (caught) {
-      console.error("[chatbot] whatsapp.resolveLocale failed; the turn has no locale:", caught instanceof Error ? caught.message : caught);
+      console.error("[sentix] whatsapp.resolveLocale failed; the turn has no locale:", caught instanceof Error ? caught.message : caught);
       return undefined;
     }
   }
@@ -375,7 +375,7 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
     try {
       return resolveWhatsAppWords(await deps.whatsapp.words(context));
     } catch (caught) {
-      console.error("[chatbot] whatsapp.words failed; using the English words for this message:", caught instanceof Error ? caught.message : caught);
+      console.error("[sentix] whatsapp.words failed; using the English words for this message:", caught instanceof Error ? caught.message : caught);
       return resolveWhatsAppWords();
     }
   }
@@ -392,7 +392,7 @@ export function createWhatsAppHandler(deps: WhatsAppAdapterDeps): RequestListene
     try {
       return (await deps.whatsapp.renderMedia(block, { waPhoneNumber, conversationId })) === true;
     } catch (caught) {
-      console.error("[chatbot] whatsapp.renderMedia failed; using the built-in delivery:", caught instanceof Error ? caught.message : caught);
+      console.error("[sentix] whatsapp.renderMedia failed; using the built-in delivery:", caught instanceof Error ? caught.message : caught);
       return false;
     }
   }

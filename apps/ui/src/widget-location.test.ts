@@ -1,10 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { ChatEvent, ChatStreamMessage, ChatTurnRequest } from "@sentix-ai/protocol";
-import type { ChatbotConfigOptions } from "@sentix-ai/types";
+import type { SentixConfigOptions } from "@sentix-ai/types";
 import type { Transport } from "./transport/types.js";
 import { hasPendingForm } from "./state.js";
-import { ChatbotWidgetImpl, buildConstraintsFor, formEventTypeFor } from "./widget.js";
+import { SentixWidgetImpl, buildConstraintsFor, formEventTypeFor } from "./widget.js";
 
 /**
  * Widget-side behaviour of a `location_request` question: what is sent for each way the card can
@@ -28,9 +28,9 @@ class FakeTransport implements Transport {
   }
 }
 
-function makeWidget(configOverrides: Partial<ChatbotConfigOptions> = {}): { widget: ChatbotWidgetImpl; transport: FakeTransport } {
+function makeWidget(configOverrides: Partial<SentixConfigOptions> = {}): { widget: SentixWidgetImpl; transport: FakeTransport } {
   const transport = new FakeTransport();
-  const widget = new ChatbotWidgetImpl(
+  const widget = new SentixWidgetImpl(
     { identity: { name: "Bot" }, connection: { apiUrl: "http://localhost" }, appearance: { autoInit: false, mount: false }, ...configOverrides },
     transport,
   );
@@ -38,7 +38,7 @@ function makeWidget(configOverrides: Partial<ChatbotConfigOptions> = {}): { widg
 }
 
 /** Shows a `location_request` the way a `ui` event would, and returns its transcript item id. */
-function showLocationRequest(widget: ChatbotWidgetImpl, transport: FakeTransport, required?: boolean): string {
+function showLocationRequest(widget: SentixWidgetImpl, transport: FakeTransport, required?: boolean): string {
   widget.submitUserText("deliver please");
   const turnId = transport.calls[transport.calls.length - 1].turnId;
   transport.emit(turnId, { type: "ui", block: { kind: "location_request", label: "Where should we deliver?", ...(required === undefined ? {} : { required }) } });
@@ -65,7 +65,7 @@ describe("location_request — mapping helpers", () => {
   });
 });
 
-describe("ChatbotWidgetImpl — answering a location_request", () => {
+describe("SentixWidgetImpl — answering a location_request", () => {
   it("sends the place as message.location, marked as an answer, with no coordinates in the text", async () => {
     const { widget, transport } = makeWidget();
     const id = showLocationRequest(widget, transport);
@@ -123,7 +123,7 @@ describe("ChatbotWidgetImpl — answering a location_request", () => {
   });
 });
 
-describe("ChatbotWidgetImpl — FormEvent for a location", () => {
+describe("SentixWidgetImpl — FormEvent for a location", () => {
   it("fires 'asked' when the card appears, with type 'location'", () => {
     const { widget, transport } = makeWidget();
     const asked: unknown[] = [];

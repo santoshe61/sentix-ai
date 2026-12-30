@@ -13,7 +13,8 @@
  *      (`.`, `./guided`, `./types`, `./protocol`) the way a customer's code would: first the
  *      guided/types/protocol entries with no `ai`/`zod` present, then `.` after installing them.
  *   4. Type-checks a small TypeScript file against those entry points under both modern
- *      (`NodeNext`) and legacy (`node10`) module resolution, so a missing or mis-mapped `.d.ts`
+ *      (`NodeNext`, with the repo's TypeScript) and legacy (`node10`, with TypeScript 5.9, the last
+ *      version that still has it) module resolution, so a missing or mis-mapped `.d.ts`
  *      (e.g. the bundled `@sentix-ai/*` declarations) fails here, not in a customer's editor.
  *
  * Why a script and not just `npm pack --dry-run`: a dry run cannot catch a broken install — the
@@ -64,10 +65,10 @@ try {
     "dist/guided-server.js",
     "dist/types.js",
     "dist/protocol.js",
-    "dist/chatbot.js",
-    "dist/chatbot.js.sri",
-    "dist/chatbot.min.js",
-    "dist/chatbot.min.js.sri",
+    "dist/sentix.js",
+    "dist/sentix.js.sri",
+    "dist/sentix.min.js",
+    "dist/sentix.min.js.sri",
     "node_modules/@sentix-ai/protocol/package.json",
     "node_modules/@sentix-ai/protocol/dist/index.js",
     "node_modules/@sentix-ai/types/package.json",
@@ -89,10 +90,10 @@ try {
   // customer would do.
   writeFileSync(
     join(consumer, "check-guided.mjs"),
-    `import { createGuidedServer } from "sentix-ai/guided";
-import { defineTool } from "sentix-ai/types";
+    `import { createSentixGuidedServer } from "sentix-ai/guided";
+import { defineSentixTool } from "sentix-ai/types";
 import * as protocol from "sentix-ai/protocol";
-console.log(JSON.stringify({ ok: [createGuidedServer, defineTool].every((f) => typeof f === "function"), protocolExports: Object.keys(protocol).length }));
+console.log(JSON.stringify({ ok: [createSentixGuidedServer, defineSentixTool].every((f) => typeof f === "function"), protocolExports: Object.keys(protocol).length }));
 `,
   );
   const guided = JSON.parse(run("node", ["check-guided.mjs"], consumer));
@@ -108,10 +109,10 @@ console.log(JSON.stringify({ ok: [createGuidedServer, defineTool].every((f) => t
   );
   writeFileSync(
     join(consumer, "check.mjs"),
-    `import { createChatbotServer } from "sentix-ai";
-import { createGuidedServer } from "sentix-ai/guided";
-import { defineTool } from "sentix-ai/types";
-console.log(JSON.stringify({ ok: [createChatbotServer, createGuidedServer, defineTool].every((f) => typeof f === "function") }));
+    `import { createSentixServer } from "sentix-ai";
+import { createSentixGuidedServer } from "sentix-ai/guided";
+import { defineSentixTool } from "sentix-ai/types";
+console.log(JSON.stringify({ ok: [createSentixServer, createSentixGuidedServer, defineSentixTool].every((f) => typeof f === "function") }));
 `,
   );
   const result = JSON.parse(run("node", ["check.mjs"], consumer));
@@ -120,21 +121,28 @@ console.log(JSON.stringify({ ok: [createChatbotServer, createGuidedServer, defin
   // ── 4. Type-check as a TypeScript consumer, under both resolution modes ────────────────────
   writeFileSync(
     join(consumer, "check.ts"),
-    `import { createChatbotServer } from "sentix-ai";
-import { createGuidedServer } from "sentix-ai/guided";
-import { defineTool } from "sentix-ai/types";
+    `import { createSentixServer } from "sentix-ai";
+import { createSentixGuidedServer } from "sentix-ai/guided";
+import { defineSentixTool } from "sentix-ai/types";
 import type { ToolDefinition, Store, StorageAdaptor, GuidedFlow } from "sentix-ai/types";
 import type { ChatEvent } from "sentix-ai/protocol";
-export type Used = [typeof createChatbotServer, typeof createGuidedServer, typeof defineTool,
+export type Used = [typeof createSentixServer, typeof createSentixGuidedServer, typeof defineSentixTool,
   ToolDefinition, Store, StorageAdaptor, GuidedFlow, ChatEvent];
 `,
   );
   const tsc = join(repoRoot, "node_modules/typescript/bin/tsc");
-  for (const [module, moduleResolution] of [["NodeNext", "NodeNext"], ["CommonJS", "node10"]]) {
+  // TypeScript 7 removed `node10` resolution, but consumers on older setups still use it (that is what the
+  // `typesVersions` map in package.json is for), so that half is checked with TypeScript 5.9 in its own folder.
+  const legacyDir = join(workDir, "legacy-typescript");
+  mkdirSync(legacyDir, { recursive: true });
+  writeFileSync(join(legacyDir, "package.json"), JSON.stringify({ private: true }));
+  run("npm", ["install", "--silent", "--no-audit", "--no-fund", "typescript@5.9.3"], legacyDir);
+  const legacyTsc = join(legacyDir, "node_modules/typescript/bin/tsc");
+  for (const [module, moduleResolution, compiler] of [["NodeNext", "NodeNext", tsc], ["CommonJS", "node10", legacyTsc]]) {
     try {
       execFileSync(
         "node",
-        [tsc, "--noEmit", "--strict", "--esModuleInterop", "--skipLibCheck", "--target", "ES2022", "--module", module,
+        [compiler, "--noEmit", "--strict", "--esModuleInterop", "--skipLibCheck", "--target", "ES2022", "--module", module,
          "--moduleResolution", moduleResolution, "--types", "node", "--typeRoots", join(repoRoot, "node_modules/@types"),
          "check.ts"],
         { cwd: consumer, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },

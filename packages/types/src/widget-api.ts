@@ -1,4 +1,4 @@
-import type { ChatbotConfigOptions } from "./widget-config.js";
+import type { SentixConfigOptions } from "./widget-config.js";
 import type { WidgetEventMap, WidgetEventName } from "./widget-events.js";
 
 /**
@@ -6,8 +6,8 @@ import type { WidgetEventMap, WidgetEventName } from "./widget-events.js";
  * popup (floating mode only, no meaning in embedded), `endConversation` ends the chat and
  * triggers rating, `destroy` fully tears the widget down (needed for SPA mount/unmount).
  */
-export interface ChatbotWidget {
-  init(configOverride?: Partial<ChatbotConfigOptions>): void;
+export interface SentixWidget {
+  init(configOverride?: Partial<SentixConfigOptions>): void;
   mount(selector: string): void;
   destroy(): void;
 

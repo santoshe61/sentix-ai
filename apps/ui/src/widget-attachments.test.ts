@@ -1,12 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { ChatEvent, ChatStreamMessage, ChatTurnRequest } from "@sentix-ai/protocol";
-import type { ChatbotConfigOptions } from "@sentix-ai/types";
+import type { SentixConfigOptions } from "@sentix-ai/types";
 import type { Transport } from "./transport/types.js";
-import { ChatbotWidgetImpl } from "./widget.js";
+import { SentixWidgetImpl } from "./widget.js";
 
 /**
- * `ChatbotWidgetImpl` normally needs a DOM (mount/render) — see README's own "component
+ * `SentixWidgetImpl` normally needs a DOM (mount/render) — see README's own "component
  * rendering isn't covered" carve-out — but with `appearance.autoInit: false` the constructor
  * never touches `document` at all, so the retention/eviction/on-demand-resend logic under test
  * here (none of which is UI rendering) is fully testable under plain `node --test`.
@@ -30,9 +30,9 @@ class FakeTransport implements Transport {
   }
 }
 
-function makeWidget(configOverrides: Partial<ChatbotConfigOptions> = {}): { widget: ChatbotWidgetImpl; transport: FakeTransport } {
+function makeWidget(configOverrides: Partial<SentixConfigOptions> = {}): { widget: SentixWidgetImpl; transport: FakeTransport } {
   const transport = new FakeTransport();
-  const widget = new ChatbotWidgetImpl(
+  const widget = new SentixWidgetImpl(
     {
       identity: { name: "Bot" },
       connection: { apiUrl: "" },
@@ -48,7 +48,7 @@ function jpeg(bytes: number, name = "photo.jpg"): File {
   return new File([new Uint8Array(bytes)], name, { type: "image/jpeg" });
 }
 
-describe("ChatbotWidgetImpl — original attachment retention", () => {
+describe("SentixWidgetImpl — original attachment retention", () => {
   it("sends original metadata, retains the original, and resends it when the agent requests it back", () => {
     const { widget, transport } = makeWidget();
     const optimized = new File([new Uint8Array(2)], "photo.webp", { type: "image/webp" });

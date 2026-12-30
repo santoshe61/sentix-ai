@@ -19,7 +19,7 @@ export interface IdempotencyCheck {
 
 /**
  * The pipeline itself, sitting between Agent Runtime and Tool Registry — consolidates what
- * every defineTool() would otherwise have to reinvent. `GatewayConfig` (gateway.ts) supplies
+ * every defineSentixTool() would otherwise have to reinvent. `GatewayConfig` (gateway.ts) supplies
  * the thresholds this reads; this is the mechanism, framework-owned, not customer-authored.
  */
 export interface ExecutionGateway<TAuthUser = unknown> {

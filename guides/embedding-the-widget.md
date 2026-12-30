@@ -1,6 +1,6 @@
 # Embedding the widget in any kind of app
 
-The widget is one self-contained script (`chatbot.min.js`). It injects its own CSS, has no
+The widget is one self-contained script (`sentix.min.js`). It injects its own CSS, has no
 runtime dependency on your page's framework, and talks to a backend over HTTPS. That is all it
 needs, so the same widget works in a plain HTML page, a server-rendered site, a CMS theme, a
 single-page app (React, Vue, Angular, Svelte, ...) or a micro-frontend shell. This guide shows
@@ -12,7 +12,7 @@ points at a backend speaking the Chat Protocol (this project's backend, or your 
 optionally a place to put it (floating by default, or inside an element you choose).
 
 There is no npm `import` for the widget itself: it ships as a script that sets
-`window.Chatbot`. The npm package `sentix-ai` is the *backend* (and carries the built widget
+`window.SentixAI`. The npm package `sentix-ai` is the *backend* (and carries the built widget
 file).
 
 ## 1. Loading the script
@@ -20,13 +20,13 @@ file).
 ### Plain HTML, server-rendered pages, CMS themes
 
 One script tag, version-pinned and integrity-checked (the hash is in
-`dist/chatbot.min.js.sri` in the package and in each release's notes):
+`dist/sentix.min.js.sri` in the package and in each release's notes):
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/sentix-ai@<version>/dist/chatbot.min.js"
+<script src="https://cdn.jsdelivr.net/npm/sentix-ai@<version>/dist/sentix.min.js"
         integrity="sha384-..." crossorigin="anonymous"></script>
 <script>
-  new window.Chatbot({
+  new window.SentixAI({
     identity: { name: "Support" },
     connection: { apiUrl: "https://bot.example.com" },
   });
@@ -36,7 +36,7 @@ One script tag, version-pinned and integrity-checked (the hash is in
 A page that is rendered by PHP, Rails, Django, Java, .NET, WordPress or anything else can
 include exactly this. The backend does not have to be in the same language: it only has to be
 reachable over HTTPS (see section 6). Self-hosting the file instead of using a CDN is fine:
-copy `dist/chatbot.min.js` from the package and serve it yourself, keeping the same
+copy `dist/sentix.min.js` from the package and serve it yourself, keeping the same
 `integrity` attribute.
 
 ### Single-page apps and bundlers
@@ -48,7 +48,7 @@ works in any framework:
 let loading: Promise<void> | null = null;
 
 export function loadWidgetScript(src: string, integrity: string): Promise<void> {
-  if ((window as any).Chatbot) return Promise.resolve();
+  if ((window as any).SentixAI) return Promise.resolve();
   loading ??= new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = src;
@@ -71,7 +71,7 @@ A blocked script, an offline visitor or a failed integrity check must never brea
 - **Embedded:** the widget fills an element you choose, for a help page or a side panel:
 
   ```js
-  new window.Chatbot({
+  new window.SentixAI({
     identity: { name: "Support" },
     connection: { apiUrl: "https://bot.example.com" },
     appearance: { mode: "embedded", autoInit: false },
@@ -95,7 +95,7 @@ useEffect(() => {
   let widget: any = null;
   loadWidgetScript(SRC, INTEGRITY).then(() => {
     if (cancelled) return;
-    widget = new (window as any).Chatbot({
+    widget = new (window as any).SentixAI({
       identity: { name: "Support" },
       connection: { apiUrl: API_URL },
     });
@@ -185,19 +185,19 @@ The widget needs one HTTPS base URL (`connection.apiUrl`). Pick the hosting that
 
 | Your stack | How to host the backend |
 |---|---|
-| Node server (Express, Fastify, Koa, plain `http`, Next.js custom server) | Mount `createChatbotServer(...).handler`, a plain `http.RequestListener`, inside it. It reads the request body itself, so mount it **before** any body-parsing middleware. |
+| Node server (Express, Fastify, Koa, plain `http`, Next.js custom server) | Mount `createSentixServer(...).handler`, a plain `http.RequestListener`, inside it. It reads the request body itself, so mount it **before** any body-parsing middleware. |
 | Anything else (PHP, Python, Java, Ruby, .NET, static hosting) | Run the backend as its own process using the standalone bootstrap and the Docker template (`apps/api/standalone-template/`), and put it behind your reverse proxy or on its own subdomain. Your app and the bot only share a token or a cookie domain. |
 | Serverless / edge | Run the standalone process on a container platform; the handler needs long-lived streaming responses. |
 
 Express example (mount before `express.json()`):
 
 ```ts
-app.use("/api/chatbot", (req, res) => server.handler(req, res));
+app.use("/api/sentix", (req, res) => server.handler(req, res));
 app.use(express.json());
 ```
 
-Express strips the mount prefix, so `POST /api/chatbot/chat` reaches the handler as `/chat`,
-which is what it routes on. Set `connection.apiUrl` to `https://your-host/api/chatbot`.
+Express strips the mount prefix, so `POST /api/sentix/chat` reaches the handler as `/chat`,
+which is what it routes on. Set `connection.apiUrl` to `https://your-host/api/sentix`.
 
 ## 7. Security checklist (all app types)
 

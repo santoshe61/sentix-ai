@@ -29,7 +29,7 @@ export interface AiConfig<TAuthUser = unknown> {
    * Also accepts a function, resolved once per turn immediately after `verifyAuth` (see
    * `TurnResolutionContext`'s own doc comment) — for a customer deployment that is itself
    * multi-tenant and needs a different model/provider/credentials per sub-customer, without
-   * running a separate `createChatbotServer()` instance per tenant. The static form remains the
+   * running a separate `createSentixServer()` instance per tenant. The static form remains the
    * common case; reach for the function form only when the model genuinely varies by who's
    * calling.
    */
@@ -195,10 +195,10 @@ export interface WhatsAppConfig {
 }
 
 /**
- * What createChatbotServer(config) actually takes — ties together every plug-in interface in
+ * What createSentixServer(config) actually takes — ties together every plug-in interface in
  * this package. Implied piecemeal across the design; this is the one shape.
  */
-export interface ChatbotServerConfig<TAuthUser = unknown> {
+export interface SentixServerConfig<TAuthUser = unknown> {
   tools: ToolDefinition<z.ZodType, z.ZodType, TAuthUser>[];
   verifyAuth?: VerifyAuth<TAuthUser>;
   /** Optional per-turn narrowing of the tool registry + dynamic workflow guidance — see
@@ -233,12 +233,12 @@ export interface ChatbotServerConfig<TAuthUser = unknown> {
 }
 
 /**
- * What `createChatbotServer(config)` returns — the request handler to mount (shape owned by
+ * What `createSentixServer(config)` returns — the request handler to mount (shape owned by
  * whichever `HostingAdapter` built it, `THandler` left generic for the same reason
  * `HostingAdapter` itself does) plus the server-side event surface (`server-events.ts`). Not a
  * new concept: mirrors the widget's own `on`/`off` (`widget-api.ts`) on the backend side.
  */
-export interface ChatbotServer<THandler = unknown> {
+export interface SentixServer<THandler = unknown> {
   handler: THandler;
   on<K extends keyof ServerEventMap>(event: K, listener: (payload: ServerEventMap[K]) => void): void;
   off<K extends keyof ServerEventMap>(event: K, listener: (payload: ServerEventMap[K]) => void): void;

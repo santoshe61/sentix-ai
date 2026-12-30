@@ -6,7 +6,7 @@ apps/api/docs/
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
 .turbo/
-.chatbot/
+.sentix/
 .env
 apps/api/LICENSE
 apps/api/README.md

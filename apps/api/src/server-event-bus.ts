@@ -1,7 +1,7 @@
 import type { ServerEventMap } from "@sentix-ai/types";
 
 /**
- * Backs `ChatbotServer.on`/`off` (`packages/types/src/backend-config.ts`) — the backend-runtime
+ * Backs `SentixServer.on`/`off` (`packages/types/src/backend-config.ts`) — the backend-runtime
  * counterpart to `apps/ui/src/events.ts`'s `WidgetEventBus`. Same reasoning for being
  * hand-written rather than `node:events`' `EventEmitter`: a dozen lines, typed against
  * `ServerEventMap` specifically, no need for `EventEmitter`'s broader (untyped, error-throwing,
@@ -42,7 +42,7 @@ export class ServerEventBus {
         // guard exists specifically to prevent). Same "observability must never gate the thing
         // it's observing" principle this file's own class doc comment already implies by
         // existing as a separate, optional surface from the turn pipeline's real control flow.
-        console.error(`[chatbot] Server event listener for "${String(event)}" threw:`, caught);
+        console.error(`[sentix] Server event listener for "${String(event)}" threw:`, caught);
       }
     }
   }

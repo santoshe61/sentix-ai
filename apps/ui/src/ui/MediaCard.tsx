@@ -1,16 +1,16 @@
 import { createContext, h } from "preact";
 import { useContext, useEffect, useMemo, useState } from "preact/hooks";
 import type { MediaBlock } from "@sentix-ai/protocol";
-import type { ChatbotConfigOptions } from "@sentix-ai/types";
+import type { SentixConfigOptions } from "@sentix-ai/types";
 import { isMediaHostAllowed, mergeMediaProviders, resolveEmbed } from "../media-providers.js";
 import { safeLinkUrl } from "../link-url.js";
 import { CloseIcon } from "./icons.js";
 
 /**
- * The widget's `media` setting (`ChatbotConfigOptions.media`), made available to every
+ * The widget's `media` setting (`SentixConfigOptions.media`), made available to every
  * `MediaCard` without passing it through each component in between.
  */
-export const MediaConfigContext = createContext<ChatbotConfigOptions["media"]>(undefined);
+export const MediaConfigContext = createContext<SentixConfigOptions["media"]>(undefined);
 
 interface MediaCardProps {
   block: MediaBlock;

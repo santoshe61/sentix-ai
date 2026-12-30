@@ -2,21 +2,21 @@ import { h } from "preact";
 import type { AttachmentsFeatureConfig } from "@sentix-ai/types";
 import type { WidgetState } from "../state.js";
 import { hasPendingForm } from "../state.js";
-import type { ChatbotWidgetImpl } from "../widget.js";
+import type { SentixWidgetImpl } from "../widget.js";
 import { Header } from "./Header.js";
 import { MessageList } from "./MessageList.js";
 import { Composer } from "./Composer.js";
 import { Rating } from "./Rating.js";
 import { ConfirmDialog } from "./ConfirmDialog.js";
+import { makeTranslate } from "./strings.js";
 
 interface WindowProps {
-  widget: ChatbotWidgetImpl;
+  widget: SentixWidgetImpl;
   state: WidgetState;
   primaryColor: string;
   agentDescription?: string;
-  composerPlaceholder?: string;
-  endChatWarning?: string;
-  formPendingPlaceholder?: string;
+  /** `features.showEndChatOnClose`, default applied: the close button offers "End chat". */
+  showEndChatOnClose: boolean;
   /** `features.lockInputOnFormRequest`, resolved to its effective (default-applied)
    *  boolean by `App.tsx` — see that field's doc comment on `widget-config.ts`. */
   lockInputOnFormRequest: boolean;
@@ -42,9 +42,7 @@ export function Window({
   state,
   primaryColor,
   agentDescription,
-  composerPlaceholder,
-  endChatWarning,
-  formPendingPlaceholder,
+  showEndChatOnClose,
   lockInputOnFormRequest,
   ratingEnabled,
   feedbackEnabled,
@@ -55,6 +53,12 @@ export function Window({
   // instead of answering it, silently bypassing whatever client-side validation that question
   // carried. See features.lockInputOnFormRequest's doc comment on widget-config.ts.
   const formPending = lockInputOnFormRequest && hasPendingForm(state.transcript);
+  const t = makeTranslate(strings);
+  const floating = state.mode === "floating";
+  // The "typing…" dots: a turn is running but nothing from the bot is on screen yet (the last thing
+  // shown is the visitor's own message or answer, or nothing at all).
+  const last = state.transcript[state.transcript.length - 1];
+  const typing = state.activeTurnId !== null && !state.ended && (!last || last.kind === "user_text" || (last.kind === "ui_block" && last.locked));
 
   return (
     <div class="sentix-window">
@@ -63,13 +67,13 @@ export function Window({
         agentState={state.agentState}
         agentDescription={agentDescription}
         primaryColor={primaryColor}
-        mode={state.mode}
         fullscreen={state.fullscreen}
-        ended={state.ended}
+        // An embedded widget has no popup to hide, so its close button exists only to reach "End chat".
+        showClose={floating || (showEndChatOnClose && !state.ended)}
+        t={t}
         onEnterFullscreen={() => widget.enterFullscreen()}
         onExitFullscreen={() => widget.exitFullscreen()}
-        onCloseWindow={() => widget.closeWindow()}
-        onRequestEndConversation={() => widget.requestEndConversationFromUi()}
+        onRequestClose={() => widget.requestCloseFromUi()}
       />
       <MessageList
         transcript={state.transcript}
@@ -81,30 +85,43 @@ export function Window({
         attachments={attachments}
         onRetry={(itemId) => widget.retryFromError(itemId)}
         strings={strings}
+        typing={typing}
+        typingLabel={t("typingLabel")}
       />
       {state.ended && ratingEnabled ? (
-        <Rating primaryColor={primaryColor} submitted={state.ratingSubmitted} showFeedback={feedbackEnabled} onSubmit={(score, feedback) => widget.submitRating(score, feedback)} />
+        <Rating primaryColor={primaryColor} submitted={state.ratingSubmitted} showFeedback={feedbackEnabled} t={t} onSubmit={(score, feedback) => widget.submitRating(score, feedback)} />
       ) : (
         <Composer
           locked={state.composerLocked || state.ended || formPending}
           agentName={state.agentIdentity.name}
           primaryColor={primaryColor}
-          placeholder={composerPlaceholder}
+          t={t}
           // Only overrides the placeholder when the *reason* for being locked is the pending
           // form specifically — if composerLocked is also true (e.g. both happen to apply at
           // once), the pending-form copy still makes sense ("answer above" remains true either
           // way), so no need to pick one reason over the other here.
-          lockedPlaceholder={formPending ? (formPendingPlaceholder ?? "Please respond using the form above") : undefined}
+          lockedPlaceholder={formPending ? t("formPendingPlaceholder") : undefined}
           maxUserInputTokens={state.maxUserInputTokens}
           onSubmit={(content) => widget.submitUserText(content)}
         />
       )}
+      {state.closePrompting && (
+        <ConfirmDialog
+          message={t("closePromptMessage")}
+          primaryColor={primaryColor}
+          // Embedded: there is no popup to hide, so the neutral choice just closes the question.
+          secondary={floating ? { label: t("hidePopup"), onClick: () => widget.closeWindow() } : { label: t("keepChatting"), onClick: () => widget.cancelCloseFromUi() }}
+          primary={{ label: t("endChat"), onClick: () => widget.requestEndConversationFromUi() }}
+          onDismiss={() => widget.cancelCloseFromUi()}
+        />
+      )}
       {state.confirmingEndChat && (
         <ConfirmDialog
-          message={endChatWarning ?? "End this conversation? You won't be able to continue it after this."}
+          message={t("endChatWarning")}
           primaryColor={primaryColor}
-          onConfirm={() => widget.confirmEndConversationFromUi()}
-          onCancel={() => widget.cancelEndConversationFromUi()}
+          secondary={{ label: t("keepChatting"), onClick: () => widget.cancelEndConversationFromUi() }}
+          primary={{ label: t("endChat"), onClick: () => widget.confirmEndConversationFromUi() }}
+          onDismiss={() => widget.cancelEndConversationFromUi()}
         />
       )}
     </div>

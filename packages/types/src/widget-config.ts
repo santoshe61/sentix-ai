@@ -87,7 +87,7 @@ export interface AttachmentsFeatureConfig {
  * A video service the widget can show as an embedded player (YouTube and Vimeo are built in).
  * The widget never uses the address a flow gave it as the player's address: it asks the provider
  * to build it, and refuses anything that is not `https` on one of the provider's own `hosts`.
- * Add one through `ChatbotConfigOptions.media.providers`; a provider with a built-in `id`
+ * Add one through `SentixConfigOptions.media.providers`; a provider with a built-in `id`
  * replaces that built-in.
  */
 export interface MediaProvider {
@@ -108,10 +108,15 @@ export interface MediaProvider {
 }
 
 /** Grouped, not one giant object — every option has a sensible default. */
-export interface ChatbotConfigOptions {
+export interface SentixConfigOptions {
   identity: {
     name: string;
     description?: string;
+    /**
+     * The bot's picture, shown in the header and beside every bot message. An image address
+     * (`https://…`, a relative path or a `data:image/…` URI) or an inline `<svg>…</svg>` string.
+     * Unset: the built-in chat-bubble mark in `primaryColor`.
+     */
     avatar?: string;
   };
   connection: {
@@ -124,8 +129,20 @@ export interface ChatbotConfigOptions {
     autoInit?: boolean;
     mount?: boolean;
     /** Structural placement only — fullscreen is a separate, layerable overlay axis, not a
-     *  third mode value (see enterFullscreen/exitFullscreen on ChatbotWidget). */
+     *  third mode value (see enterFullscreen/exitFullscreen on SentixWidget). */
     mode?: "floating" | "embedded";
+    /**
+     * The icon on the floating launcher button. An image address (`https://…`, a relative path or
+     * a `data:image/…` URI) or an inline `<svg>…</svg>` string; either is drawn through an `<img>`,
+     * so a script inside an SVG never runs. Unset: the built-in chat-bubble mark in white.
+     */
+    chatIcon?: string;
+    /**
+     * Motion: messages sliding in from their sender, the typing dots, the window opening and
+     * closing, the launcher. Default `true`. A visitor whose system asks for reduced motion never
+     * sees these, whatever this says.
+     */
+    animations?: boolean;
   };
   /** Pictures and videos the bot shows (`media` blocks). */
   media?: {
@@ -176,14 +193,24 @@ export interface ChatbotConfigOptions {
      */
     lockInputOnceUserResponded?: boolean;
     /**
-     * When the end user clicks the header's "end chat" control (as opposed to the host page
-     * calling `endConversation()` programmatically — that path never confirms, the host already
-     * decided), show an in-widget warning + confirm/cancel prompt before actually ending the
-     * conversation and triggering the rating prompt. Defaults to `true`; the warning text itself
-     * is authored via `i18n.strings.endChatWarning`, not a separate config field, so it goes
-     * through the same localization/override path as every other piece of widget copy.
+     * When the visitor picks "End chat" (as opposed to the host page calling `endConversation()`
+     * programmatically — that path never confirms, the host already decided), ask "keep chatting
+     * or end chat?" first. Default `false`. The question is `i18n.strings.endChatWarning`.
      */
-    confirmEndChat?: boolean;
+    confirmBeforeEndingChat?: boolean;
+    /**
+     * What the header's close (X) button does. `true` (default): it asks "Hide popup or End chat?"
+     * (`i18n.strings.closePromptMessage`). `false`: it just hides the popup, and the visitor has
+     * no way to end the chat from the widget (the host can still call `endConversation()`).
+     */
+    showEndChatOnClose?: boolean;
+    /**
+     * Seconds to wait, once a chat has ended, before the floating popup hides itself. With the
+     * rating prompt on, the wait starts when the rating (or its "thanks") is submitted; with it
+     * off, when the chat ends. Default `3`. `0` hides at once; a negative number never hides it.
+     * Floating mode only: an embedded widget stays where it is.
+     */
+    closeDelayAfterEnd?: number;
     /**
      * Locks the free-text composer while an agent-posed `text_input`/`options` `ui` block is
      * still unanswered — every block kind except `download_artifact` (an offer, not a question,
@@ -216,7 +243,7 @@ export interface ChatbotConfigOptions {
      *  built-in default): `composerPlaceholder`, `greeting` (the opening bubble; when unset the
      *  widget picks a random one — Hi / Hello / Hey or the time-of-day Good morning / afternoon /
      *  evening — and a value set here is shown exactly as written), `endChatWarning` (see
-     *  `features.confirmEndChat`), `formPendingPlaceholder` (see
+     *  `features.confirmBeforeEndingChat`), `formPendingPlaceholder` (see
      *  `features.lockInputOnFormRequest`), `retryLabel` (button on a retryable error),
      *  `configErrorMessage` (shown when `connection.apiUrl` is empty), `linkButtonBlocked`
      *  (shown instead of a link button whose URL the widget refuses to open), the media
@@ -228,6 +255,11 @@ export interface ChatbotConfigOptions {
      *  `locationDenied`, `locationUnavailable`, `locationTimeout` and `locationUnsupported`, and
      *  the form card's `formSubmit`, `formSkip`, `formSubmittedText` (also the text of the
      *  visitor's own bubble) and `formWhatsAppOnly`.
+     *  Chrome copy (all with English defaults): `composerWaiting` (`{name}` is replaced),
+     *  `sendLabel`, `sendTooLong`, `launcherLabel`, `closeLabel`, `maximizeLabel`,
+     *  `restoreLabel`, `statusDefault` (the subtitle fallback), `closePromptMessage`,
+     *  `hidePopup`, `endChat`, `keepChatting`, `ratingPrompt`, `ratingThanks`,
+     *  `ratingFeedbackPlaceholder`, `ratingSubmit`, `ratingStar` / `ratingStars` (`{n}`).
      *  Unrecognized keys are simply unused, not an
      *  error, so this stays additive as more widget copy becomes overridable. */
     strings?: Record<string, string>;

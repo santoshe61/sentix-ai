@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { h, render } from "preact";
 import type { MediaBlock } from "@sentix-ai/protocol";
-import type { ChatbotConfigOptions } from "@sentix-ai/types";
+import type { SentixConfigOptions } from "@sentix-ai/types";
 import { MediaCard, MediaConfigContext } from "./ui/MediaCard.js";
 import { FakeNode, attr, byTag, fire, settle, withFakeDom } from "./test-dom.js";
 
@@ -11,7 +11,7 @@ import { FakeNode, attr, byTag, fire, settle, withFakeDom } from "./test-dom.js"
  * address is built by the widget, third-party players load on a tap, hosts can be restricted,
  * a failed load falls back to words and a link).
  */
-async function show(block: MediaBlock, media?: ChatbotConfigOptions["media"], strings?: Record<string, string>): Promise<FakeNode> {
+async function show(block: MediaBlock, media?: SentixConfigOptions["media"], strings?: Record<string, string>): Promise<FakeNode> {
   const root = new FakeNode(1, "DIV");
   render(h(MediaConfigContext.Provider, { value: media, children: h(MediaCard, { block, strings }) }), root as unknown as Element);
   await settle();

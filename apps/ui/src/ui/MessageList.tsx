@@ -3,7 +3,7 @@ import { useEffect, useRef } from "preact/hooks";
 import type { AttachmentsFeatureConfig } from "@sentix-ai/types";
 import type { WidgetState } from "../state.js";
 import type { OptimizedAttachment } from "../attachment-optimize.js";
-import { MessageItem } from "./MessageItem.js";
+import { AgentAvatar, MessageItem } from "./MessageItem.js";
 import { computeScrollTop, findScrollAnchorIndex } from "../scroll-anchor.js";
 
 /** Space kept above the newest bot message when a tall message stops the auto-scroll at its top. */
@@ -25,13 +25,16 @@ interface MessageListProps {
   onRetry?: (itemId: string) => void;
   /** `i18n.strings`, for the texts `MessageItem` owns. */
   strings?: Record<string, string>;
+  /** Show the "typing…" dots after the last item: a turn is running and nothing has answered yet. */
+  typing?: boolean;
+  typingLabel?: string;
 }
 
 /** Scrollable message area — matches the message-list block in
  *  `design/phase1-wireframes/Main.dc.html`. Auto-scrolls to the newest item on every transcript
  *  change, the usual "stick to bottom" behavior — except that it never scrolls past the top of
  *  the newest bot message, so a long reply stays readable from its first line. */
-export function MessageList({ transcript, agentIdentity, primaryColor, onAnswerBlock, onReviewFiles, onLinkClick, attachments, onRetry, strings }: MessageListProps) {
+export function MessageList({ transcript, agentIdentity, primaryColor, onAnswerBlock, onReviewFiles, onLinkClick, attachments, onRetry, strings, typing, typingLabel }: MessageListProps) {
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -58,7 +61,7 @@ export function MessageList({ transcript, agentIdentity, primaryColor, onAnswerB
     // visible top, plus how far the container is already scrolled.
     const anchorTop = anchor.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
     el.scrollTop = computeScrollTop({ scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, anchorTop, margin: ANCHOR_MARGIN_PX });
-  }, [transcript]);
+  }, [transcript, typing]);
 
   return (
     <div class="sentix-message-list" ref={listRef}>
@@ -71,6 +74,15 @@ export function MessageList({ transcript, agentIdentity, primaryColor, onAnswerB
           <MessageItem item={item} agentIdentity={agentIdentity} primaryColor={primaryColor} onAnswerBlock={onAnswerBlock} onReviewFiles={onReviewFiles} onLinkClick={onLinkClick} attachments={attachments} onRetry={onRetry} strings={strings} />
         </div>
       ))}
+      {typing && (
+        // Last child on purpose: the scroll effect finds items by index, and this is never one.
+        <div class="sentix-row sentix-row-agent sentix-typing" role="status" aria-label={typingLabel}>
+          <AgentAvatar agentIdentity={agentIdentity} primaryColor={primaryColor} />
+          <div class="sentix-status-row">
+            <span class="sentix-status-dots"><span /><span /><span /></span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

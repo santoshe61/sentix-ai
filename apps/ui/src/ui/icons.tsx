@@ -77,14 +77,3 @@ export function StarIcon({ size = 22, filled = false, color = "currentColor" }: 
   );
 }
 
-/** Used for the header's "end chat" affordance — end user closing the chat is one of the three
- *  documented triggers for the rating prompt (the design doc → "## Rating & conversation
- *  close"), distinct from closeWindow's plain hide-the-popup action. */
-export function EndChatIcon({ size = 16, color = "currentColor" }: IconProps) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M18 6L6 18M6 6l12 12" />
-      <circle cx="12" cy="12" r="9.2" />
-    </svg>
-  );
-}

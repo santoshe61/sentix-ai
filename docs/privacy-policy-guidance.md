@@ -8,7 +8,7 @@ for you the way a SaaS vendor's own ToS would cover their service. This tells yo
 
 ## The framework itself is not a data processor
 
-`createChatbotServer()` runs inside your own infrastructure — see the design doc →
+`createSentixServer()` runs inside your own infrastructure — see the design doc →
 "## Foundational decision". We (the framework's authors) never see your conversations, your
 tools' data, or your end users' information; there is no hosted service in the loop to name in a
 "third parties who process your data" section. What *does* need naming there is whatever *you*
