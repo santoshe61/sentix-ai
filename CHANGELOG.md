@@ -25,6 +25,8 @@ Upgrade notes (all of these are breaking, with no aliases for the old names):
 
   Update imports, the widget `<script src>` (and its `integrity` hash), your Docker `CMD`/env, and any code or
   scripts that read the old folder or log prefix. Pinned CDN URLs of earlier releases keep working.
+- **Peer dependency:** `zod` must now be `^4.6.7` (was `^4.5.2`); earlier 4.x releases can exhaust memory when
+  validating oversized collections. `ai` is unchanged (`^7.0.84`).
 - **Widget option replaced:** `features.confirmEndChat` (default `true`) is now `features.confirmBeforeEndingChat`
   (default `false`): the "end chat?" question is off unless you turn it on.
 - **Widget header:** it now has two buttons, maximize and close. The separate "End chat" button is gone; close asks
@@ -52,6 +54,8 @@ Upgrade notes (all of these are breaking, with no aliases for the old names):
 
 ### Fixed
 
+- **Security:** the development tooling moved to Vite 8, which clears the open Vite, esbuild, undici, launch-editor and
+  source-map-js advisories (all were in dev-only dependencies; `npm audit` now reports none, also with `--omit=dev`).
 - Hiding the popup while in fullscreen now also leaves fullscreen (the overlay used to stay on screen).
 
 ## 0.2.0 — 2026-12-29
