@@ -1,5 +1,23 @@
 # sentix-ai
 
+## 0.2.0
+
+### Minor Changes
+
+- 999cae4: Guided mode can follow the user's language. `strings` can be a function called every turn (`({ locale, authUser, conversationId }) => Partial<GuidedStrings>`). Every piece of flow text (`message.hint`, `ask.prompt` and `input`, `attach.prompt` / `hint` / `skip.label`, `locate.prompt` / `hint`, `end.text` / `hint`, `authRequired.text` / `linkLabel`) can be a function of the turn's context. New `commands` option adds your own "back to the start" phrases. New `describeIssue` hook words the message of an answer that broke its question's own rules (a minimum length, a pattern, a file limit) per turn, from the issue's stable `code` and its `limit`. On WhatsApp, `resolveLocale(phone)` gives the turn a language, and `words(context)` translates the channel's own words (list button, "Reply with a number.", skip / ok / cancel, form and file instructions); a reply is read against the translated word and the English one. See `guides/localising-a-guided-flow.md`.
+- 999cae4: New `LinkEvent` widget event: fires when the visitor clicks a link the bot shows, before the browser follows it. Call `preventDefault()` in a listener to route the link through your own router (for example in a single-page app) instead of a full page load.
+- 999cae4: New `media` block: show pictures and videos in a conversation. A guided flow adds `media: [{ type: "image" | "video", url, caption?, poster?, fallback? }]` to a `message` node (or an action's result), and a tool returns it as a `ui` block. The web widget shows pictures (tap for a larger view), video files with controls, and YouTube/Vimeo players that load only after a tap; add your own video services with `media.providers` and limit hosts with `media.allowedHosts`. WhatsApp sends images and `.mp4` videos as media messages (a text link otherwise, and as a fallback if Meta refuses the file); `whatsapp.renderMedia` lets you send them yourself. Addresses must be `https`; a bad block is replaced by its `fallback` text, never an error. See `guides/images-and-video.md`.
+- f5a89ab: **Breaking for custom CSS:** the widget's CSS classes `cb-*` (e.g. `.cb-root`, `.cb-dark`) are renamed to `sentix-*`, with no alias. Update any host stylesheet selectors.
+- 999cae4: New generic `signal` event: one-way notifications from the backend to the host page, with a payload your application defines. Flows send them with `ActionResult.signals`, tools with a `signals` array in their output. The widget delivers them as `SignalEvent` (use `widget.on("SignalEvent", ...)` or the typed `widget.onSignal(name, ...)`). Names starting with `sentix.` are built-ins the widget applies only when you list them in `features.signals.builtIn`: `sentix.locale` switches the language for later turns and `sentix.auth` signs the user out. The server now sends `sentix.auth` `{ isAuth: false }` when `verifyAuth` rejects a token the client sent.
+  
+  **Breaking:** the `authentication` stream event and the widget's `AuthenticationEvent` are removed; listen for `sentix.auth` through `SignalEvent` instead (it also fires, with `origin: "widget"`, when you call `setAuth()`).
+
+### Patch Changes
+
+- 999cae4: Guided mode now matches text in any script. Accent folding applies only to Latin, Greek and Cyrillic letters, so Hindi, Punjabi, Bengali, Tamil, Arabic and similar text is no longer mangled (vowel signs used to be deleted, so different words compared equal). New `greetings` option adds your own greetings; Hindi, Punjabi and Arabic greetings are built in.
+- @sentix-ai/protocol@0.2.0
+  - @sentix-ai/types@0.2.0
+
 ## 0.1.0
 
 ### Minor Changes
