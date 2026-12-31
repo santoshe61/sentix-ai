@@ -50,8 +50,11 @@ export function MediaCard({ block, strings }: MediaCardProps) {
   const [playing, setPlaying] = useState(false);
 
   const allowed = isMediaHostAllowed(block.url, config?.allowedHosts);
-  const poster = block.poster !== undefined && isMediaHostAllowed(block.poster, config?.allowedHosts) ? block.poster : undefined;
   const embed = block.type === "video" && allowed ? resolveEmbed(block.url, providers) : null;
+  // The flow's own poster wins; a recognised video service's thumbnail fills in when it gave none.
+  // Both go through `media.allowedHosts` like any other picture.
+  const posterCandidate = block.poster ?? embed?.posterUrl;
+  const poster = posterCandidate !== undefined && isMediaHostAllowed(posterCandidate, config?.allowedHosts) ? posterCandidate : undefined;
   const link = safeLinkUrl(block.url);
 
   // Escape closes the larger picture.
@@ -110,7 +113,9 @@ export function MediaCard({ block, strings }: MediaCardProps) {
             src={embed.embedUrl}
             title={block.caption ?? "Video"}
             sandbox="allow-scripts allow-same-origin allow-presentation"
-            referrerpolicy="no-referrer"
+            // Not `no-referrer`: YouTube's player refuses to start without a Referer ("Video player
+            // configuration error 153"). Only the page's origin is sent, never its path or query.
+            referrerpolicy="strict-origin-when-cross-origin"
             allow="fullscreen"
             allowFullScreen
             loading="lazy"

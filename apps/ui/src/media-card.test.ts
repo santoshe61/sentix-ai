@@ -102,8 +102,25 @@ describe("MediaCard: embedded players", () => {
       const [frame] = byTag(root, "iframe");
       assert.equal(attr(frame, "src"), "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ");
       assert.equal(attr(frame, "sandbox"), "allow-scripts allow-same-origin allow-presentation");
-      assert.equal(attr(frame, "referrerpolicy"), "no-referrer");
+      // YouTube refuses to play without a Referer, so the frame sends the origin (not the full address).
+      assert.equal(attr(frame, "referrerpolicy"), "strict-origin-when-cross-origin");
       assert.equal(attr(frame, "loading"), "lazy");
+    }));
+
+  it("uses the service thumbnail when the flow gave no poster, and the flow poster when it did", () =>
+    withFakeDom(async () => {
+      const { poster: _unused, ...noPoster } = youtube;
+      const bare = await show(noPoster as MediaBlock);
+      assert.deepEqual(byTag(bare, "img").map((img) => attr(img, "src")), ["https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"]);
+      const own = await show(youtube);
+      assert.deepEqual(byTag(own, "img").map((img) => attr(img, "src")), ["https://example.com/p.jpg"]);
+    }));
+
+  it("does not load the service thumbnail from a host outside media.allowedHosts", () =>
+    withFakeDom(async () => {
+      const { poster: _unused, ...noPoster } = youtube;
+      const root = await show(noPoster as MediaBlock, { allowedHosts: ["youtube.com", "youtube-nocookie.com"] });
+      assert.equal(byTag(root, "img").length, 0);
     }));
 
   it("a hostile address that only looks like a video page is played as a plain file, never as a frame", () =>

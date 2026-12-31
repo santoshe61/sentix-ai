@@ -113,3 +113,24 @@ test("allowedHosts: unset allows any https host; a listed host also covers its s
   assert.equal(isMediaHostAllowed("https://other.org/a.png", []), false);
   assert.equal(isMediaHostAllowed("not a url", ["example.com"]), false);
 });
+
+test("a provider may supply a thumbnail; it is checked like the player address", () => {
+  const page = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  assert.equal(resolveEmbed(page, builtins)?.posterUrl, "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+  assert.equal(resolveEmbed("https://vimeo.com/123456", builtins)?.posterUrl, undefined, "no thumbnail from a provider without one");
+  const make = (posterUrl: () => unknown): MediaProvider => ({
+    id: "own",
+    hosts: ["video.example.org"],
+    embedUrl: () => "https://video.example.org/p/1",
+    posterUrl: posterUrl as MediaProvider["posterUrl"],
+  });
+  const page2 = "https://video.example.org/watch/1";
+  assert.equal(resolveEmbed(page2, [make(() => "https://video.example.org/t.jpg")])?.posterUrl, "https://video.example.org/t.jpg");
+  for (const bad of ["http://video.example.org/t.jpg", "https://evil.example.net/t.jpg", "https://u:p@video.example.org/t.jpg", 5]) {
+    const result = resolveEmbed(page2, [make(() => bad)]);
+    assert.ok(result, "the player still resolves");
+    assert.equal(result.posterUrl, undefined, `refused: ${String(bad)}`);
+  }
+  const thrown = resolveEmbed(page2, [make(() => { throw new Error("boom"); })]);
+  assert.ok(thrown && thrown.posterUrl === undefined);
+});

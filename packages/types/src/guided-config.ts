@@ -124,6 +124,15 @@ export interface GuidedServerConfig<TAuthUser = unknown> {
    */
   commands?: string[];
   /**
+   * Also send each `media` block as plain text (its caption and address) to a client that did not
+   * say it can draw media (`ChatTurnRequest.uiKinds` lacks `"media"`). Widgets released before the
+   * `media` block show only "this version can't display this" for it, so the picture and its link
+   * would be lost. Off by default: a custom channel that draws media itself cannot be told apart
+   * from an old widget and would get the link twice. Turn it on while old widget builds are still
+   * in use; the current widget and the WhatsApp channel declare support and are not affected.
+   */
+  legacyMediaFallback?: boolean;
+  /**
    * Words the message for an answer that broke its question's own rules, per turn. See
    * `GuidedIssueDescriber`. Unset: the default English wording (`strings` for the required and
    * file-limit cases).

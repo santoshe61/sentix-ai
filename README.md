@@ -134,7 +134,7 @@ const bot = new window.SentixAI({ identity: { name: "Aria" }, connection: { apiU
 
 | Method | What it does |
 |---|---|
-| `init(overrides?)`, `mount(selector)`, `destroy()` | Lifecycle. `destroy()` fully tears down. |
+| `init(overrides?)`, `reInit(overrides?, { replaceConfig?, keepConversation? })`, `mount(selector)`, `destroy({ keepListeners?, resetConversation? })`, `isMounted()` | Lifecycle. `init()` on a running widget merges the config and repaints it (new `i18n.strings`, `appearance`, identity) without touching the chat. `reInit()` starts a fresh chat with the new config, keeping auth and `on()` listeners. `destroy()` fully tears down. |
 | `openWindow()`, `closeWindow()`, `toggleWindow()` | Popup visibility; does not end the chat. |
 | `setMode("floating" \| "embedded")` | Switch placement. |
 | `enterFullscreen()`, `exitFullscreen()` | Fullscreen overlay. |
@@ -202,6 +202,7 @@ const server = createSentixGuidedServer({ flow });
 | `strings` | `DEFAULT_GUIDED_STRINGS` | `Partial<GuidedStrings>`, or `({ locale, authUser, conversationId }) => Partial<GuidedStrings>` per turn. |
 | `greetings` | built-in | `{ pattern, canonical }[]` that count as saying hello. |
 | `commands` | built-in | Extra "back to the start" phrases. |
+| `legacyMediaFallback` | `false` | Also send `media` blocks as text to widgets that predate `media`. |
 | `describeIssue` | English wording | Words an answer that broke its question's rules, per turn. |
 | `conversationTtlSeconds` | `1800` | Idle expiry of a conversation's state. |
 | `whatsapp` | off | See below. |

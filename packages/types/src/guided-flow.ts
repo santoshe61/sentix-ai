@@ -131,6 +131,15 @@ interface MessageNodeBase<TAuthUser> extends GuidedNodeBase, MessageNodeShape {
   /** Optional muted second line shown with `text` (guidance, an example, a caveat). Plain text. */
   hint?: Localizable<TAuthUser>;
   /**
+   * Heading of the options card ("Please choose one:" by default, `GuidedStrings.optionsLabel`).
+   * Set it when the node's `text` follows a language the engine's per-turn `strings` has not caught
+   * up with yet: the engine picks `strings` once at the start of a turn, so on the turn an action
+   * changes the language the card heading would still be in the old one. A function is called
+   * every time the node is shown, with the context the node's own `text` sees, so it follows the
+   * language the action just set. Left out: the `strings` value is used.
+   */
+  optionsLabel?: Localizable<TAuthUser>;
+  /**
    * Pictures and videos shown after `text` and before the options, in order (one block per picture).
    * A function is called every time the node is shown, so the media can depend on the turn (the
    * user's product, their language). At most `MAX_MEDIA_PER_RESULT` are shown; a block that fails

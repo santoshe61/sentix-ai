@@ -13,6 +13,8 @@ import type { MediaProvider } from "@sentix-ai/types";
  *   or malicious provider function cannot embed an arbitrary page.
  * - `embedUrl(url)`: given the parsed page address, the player address (https), or `null` when
  *   the address is not a video this provider can play.
+ * - `posterUrl(url)` (optional): a picture to show before the visitor presses play, when the flow
+ *   gave none. Same rules as the player address: `https`, no credentials, on one of `hosts`.
  *
  * A host page can add providers (a self-hosted player, another service) or replace a built-in one
  * (same `id`) through the widget's `media.providers` setting.
@@ -21,21 +23,34 @@ import type { MediaProvider } from "@sentix-ai/types";
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 const VIMEO_ID = /^\d{1,12}$/;
 
-/** YouTube: watch pages, short links, shorts and existing embed links, played through the privacy-enhanced host. */
+/** Reads the video id out of a YouTube page address, or `null` when it is not a valid one. */
+function youtubeId(url: URL): string | null {
+  let id: string | null = null;
+  if (url.hostname === "youtu.be") {
+    id = url.pathname.split("/")[1] ?? null;
+  } else if (url.pathname === "/watch") {
+    id = url.searchParams.get("v");
+  } else {
+    const match = /^\/(?:embed|shorts|live)\/([^/]+)/.exec(url.pathname);
+    id = match ? match[1] : null;
+  }
+  return id !== null && YOUTUBE_ID.test(id) ? id : null;
+}
+
+/**
+ * YouTube: watch pages, short links, shorts and existing embed links, played through the
+ * privacy-enhanced host. `i.ytimg.com` is listed because the thumbnail comes from there.
+ */
 const youtube: MediaProvider = {
   id: "youtube",
-  hosts: ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com"],
+  hosts: ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "youtube-nocookie.com", "www.youtube-nocookie.com", "i.ytimg.com"],
   embedUrl(url) {
-    let id: string | null = null;
-    if (url.hostname === "youtu.be") {
-      id = url.pathname.split("/")[1] ?? null;
-    } else if (url.pathname === "/watch") {
-      id = url.searchParams.get("v");
-    } else {
-      const match = /^\/(?:embed|shorts|live)\/([^/]+)/.exec(url.pathname);
-      id = match ? match[1] : null;
-    }
-    return id !== null && YOUTUBE_ID.test(id) ? `https://www.youtube-nocookie.com/embed/${id}` : null;
+    const id = youtubeId(url);
+    return id === null ? null : `https://www.youtube-nocookie.com/embed/${id}`;
+  },
+  posterUrl(url) {
+    const id = youtubeId(url);
+    return id === null ? null : `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
   },
 };
 
@@ -99,6 +114,26 @@ export interface ResolvedEmbed {
   providerId: string;
   /** The player address the widget builds, always `https`, on one of the provider's own hosts. */
   embedUrl: string;
+  /** A thumbnail the provider supplied, already checked like `embedUrl`; absent when it has none. */
+  posterUrl?: string;
+}
+
+/**
+ * The provider's own thumbnail for a page address, when it has one and it passes the same checks as
+ * a player address (`https`, no credentials, host in the provider's list). A provider that throws
+ * or returns anything else simply has no thumbnail.
+ */
+function safePoster(provider: MediaProvider, page: URL, hosts: readonly string[]): { posterUrl?: string } {
+  if (typeof provider.posterUrl !== "function") return {};
+  try {
+    const built = provider.posterUrl(page);
+    if (typeof built !== "string") return {};
+    const poster = new URL(built);
+    const ok = poster.protocol === "https:" && poster.username === "" && poster.password === "" && hosts.includes(poster.hostname.toLowerCase());
+    return ok ? { posterUrl: poster.href } : {};
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -137,7 +172,8 @@ export function resolveEmbed(url: string, providers: readonly MediaProvider[]): 
       continue;
     }
     const playerOk = player.protocol === "https:" && player.username === "" && player.password === "" && hosts.includes(player.hostname.toLowerCase());
-    if (playerOk) return { providerId: provider.id, embedUrl: player.href };
+    if (!playerOk) continue;
+    return { providerId: provider.id, embedUrl: player.href, ...safePoster(provider, parsed, hosts) };
   }
   return null;
 }

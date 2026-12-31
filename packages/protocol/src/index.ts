@@ -11,3 +11,4 @@ export * from "./token-estimate.js";
 export * from "./handshake.js";
 export * from "./rich-text.js";
 export * from "./signal.js";
+export * from "./locale.js";

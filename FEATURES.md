@@ -312,6 +312,7 @@ On the widget set `features: { startOnOpen: true }` so the menu appears when the
 | `matchIntent` | Replace the built-in keyword matcher: `(text, candidates, ctx) => match`. An error counts as "no match". See "Writing a `matchIntent`" below. |
 | `strings` | Override any text the engine writes itself (see below). An object applies to everyone; a function `({ locale, authUser, conversationId }) => Partial<GuidedStrings>` (async allowed) is called every turn, so the texts can follow the user's language. |
 | `describeIssue` | `(issue, { ...ctx, block }) => string | undefined`: words the message of an answer that broke its question's own rules (a minimum length, a pattern, a file limit, ...) per turn. The issue has a stable `code` and, where the rule has a value, a `limit`. `undefined` keeps the default wording. |
+| `legacyMediaFallback` | Off by default. When on, each `media` block is also sent as text (caption and address) to a client that did not list `media` in `ChatTurnRequest.uiKinds`, which is how widgets released before `media` look to the server. The current widget and WhatsApp declare support and get no extra line. |
 | `commands` | Extra typed phrases that mean "go back to the start", added to the built-in English ones (`menu`, `main menu`, `start over`, `restart`, `back`, `home`). Words of several languages can share the list. |
 | `greetings` | Extra greetings to recognise, `[{ pattern, canonical }]`; the pattern is tested against the whole normalised message and wins over the built-in ones. |
 | `conversationTtlSeconds` | How long conversation state is kept. |
@@ -828,7 +829,7 @@ skipped (the server's start node is the greeting); a `greeting` you set is still
 
 | Method | What it does |
 |---|---|
-| `init(overrides?)`, `mount(selector)`, `destroy()` | Lifecycle. `destroy()` fully tears down (for SPA unmounts). |
+| `init(overrides?)`, `reInit(overrides?, { replaceConfig?, keepConversation? })`, `mount(selector)`, `destroy({ keepListeners?, resetConversation? })`, `isMounted()` | Lifecycle. `init()` on a running widget merges the config and repaints it without touching the chat. `reInit()` starts a fresh chat with the new config, keeping auth and `on()` listeners. `destroy()` fully tears down (for SPA unmounts). |
 | `openWindow()`, `closeWindow()`, `toggleWindow()` | Floating popup visibility. Does not end the chat. |
 | `setMode("floating" \| "embedded")` | Switch placement. |
 | `enterFullscreen()`, `exitFullscreen()` | A temporary overlay on top of either mode. |
@@ -905,8 +906,9 @@ Your listeners run first and can call `preventDefault()` to skip a built-in. The
 `sentix.auth` with `isAuth: false` when `verifyAuth` rejects a token the client presented (expired or
 invalid), so a page can sign the user out or send them to a login page. An anonymous visitor (no token) is
 told nothing. `setAuth()` also fires `sentix.auth` (with `origin: "widget"`), so one listener sees auth
-changes from both sides. Signals are live only: they are not replayed when a stream resumes, so handlers
-should be safe to run twice.
+changes from both sides. Signals are live only: they are not recorded for stream resume, so a reconnect
+does not deliver them again. A signal sent while the client was disconnected is lost, so do not rely on one
+for state the page cannot recover another way.
 
 ### Behavior built in
 

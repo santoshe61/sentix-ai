@@ -477,6 +477,8 @@ describe("WhatsAppChannelAdapter.ingest", () => {
       message: { content: "hello", source: "user" },
       token: "155",
       attachments: undefined,
+      // WhatsApp draws `media` itself, so a server need not send it the link as text as well.
+      uiKinds: ["media"],
     });
   });
 

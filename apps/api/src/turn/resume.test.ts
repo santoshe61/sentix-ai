@@ -60,6 +60,27 @@ describe("handleResumeRequest", () => {
     assert.equal(response.events?.length, 1);
   });
 
+  it("does not replay a signal: it is live-only, so a reconnect cannot run a host handler twice", async () => {
+    const store = new MemoryStore();
+    const forwarded: ChatStreamMessage[] = [];
+    const emit = wrapEmitWithResumeRecording(store, "conv-1", (m) => forwarded.push(m));
+    const signal: ChatStreamMessage = {
+      conversationId: "conv-1", turnId: "t1", turnSequence: 1, timestamp: new Date().toISOString(),
+      event: { type: "signal", name: "sentix.locale", payload: { locale: "hi" } },
+    };
+    emit(textMessage("t1", "Hello"));
+    emit(signal);
+    emit(doneMessage("t1"));
+    await new Promise((r) => setTimeout(r, 0));
+
+    // The live stream still carried the signal...
+    assert.equal(forwarded.filter((m) => m.event.type === "signal").length, 1);
+    // ...but the resume record keeps every other event and not the signal.
+    const response = await handleResumeRequest(store, undefined, { turnId: "t1" });
+    assert.equal(response.state, "completed");
+    assert.deepEqual(response.events?.map((m) => m.event.type), ["text", "done"]);
+  });
+
   it("returns completed once a done event with no prior error has been recorded", async () => {
     const store = new MemoryStore();
     const emit = wrapEmitWithResumeRecording(store, "conv-1", () => {});

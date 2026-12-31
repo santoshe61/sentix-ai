@@ -293,6 +293,8 @@ export class WhatsAppChannelAdapter implements ChannelAdapter<string> {
       token: input.token,
       attachments: input.attachment ? [input.attachment] : undefined,
       ...(input.locale !== undefined ? { locale: input.locale } : {}),
+      // WhatsApp delivers `media` blocks itself (image, video, or the link as text).
+      uiKinds: ["media"],
     };
   }
 
