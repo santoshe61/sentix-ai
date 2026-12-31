@@ -14,7 +14,7 @@
  * Strictness is "render safely, never fail": a class outside the list is dropped and its text is
  * kept, a malformed span is plain text, and raw HTML is never interpreted (the widget builds text
  * nodes, never HTML). The colours themselves come from CSS variables, so a host page restyles
- * them (see FEATURES.md, "Theming").
+ * them (see README.md, "Theming").
  *
  * Everything here is a pure string function with no dependencies.
  */

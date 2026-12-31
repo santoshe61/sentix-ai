@@ -1,0 +1,6 @@
+{
+  "name": "sentix-ai-examples",
+  "private": true,
+  "type": "module",
+  "description": "Runnable Sentix-AI examples. Each folder is one `node server.js` away."
+}

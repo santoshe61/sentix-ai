@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Acme Shop: guided bot with login</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5; }
+    button { font: inherit; padding: .4rem .8rem; margin-right: .5rem; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Acme Shop</h1>
+  <p>Open the chat and tap <strong>My orders</strong> while logged out, then log in and try again.</p>
+  <p>
+    <button id="ana">Log in as Ana</button>
+    <button id="ben">Log in as Ben</button>
+    <button id="out">Log out</button>
+  </p>
+  <p id="who">Logged out</p>
+
+  <script src="/sentix.js"></script>
+  <script>
+    const bot = new window.SentixAI({
+      identity: { name: "Acme Shop" },
+      connection: { apiUrl: "/api" },
+      features: { startOnOpen: true },
+    });
+
+    // setAuth(token) sends the token with every message. The server's verifyAuth turns it into a user.
+    // A real site would pass the visitor's session token here, never a bare name like this demo.
+    const login = (name) => { bot.setAuth(name); document.getElementById("who").textContent = name ? "Logged in as " + name : "Logged out"; };
+    document.getElementById("ana").onclick = () => login("ana");
+    document.getElementById("ben").onclick = () => login("ben");
+    document.getElementById("out").onclick = () => login(null);
+  </script>
+</body>
+</html>

@@ -140,13 +140,13 @@ text only) and, on `text_input` and `options`, an optional `defaultValue` that p
 default must pass the block's own `validations` and, for `options`, be an offered `value` (an array for
 `multiple`), or the gateway rejects the block. Prefill only from what the tool actually knows; never
 invent a value. Text you return, a label or a hint may use `[text]{.muted|red|green|blue|badge}` spans
-(combinable) and light Markdown; see FEATURES.md "Rich text in messages".
+(combinable) and light Markdown; see the README "Rich text in messages".
 
 ## Notifying the page (ask when relevant)
 
 A tool can tell the host page something that is not a chat message by returning `signals: [{ name, payload }]` next to its
 result (include it in `outputSchema`). Names starting with `sentix.` are reserved built-ins; use your own names otherwise.
-A payload is plain JSON, at most 4 KiB. See "Signals" in `FEATURES.md`.
+A payload is plain JSON, at most 4 KiB. See "Signals" in the README.
 
 ## After generating
 

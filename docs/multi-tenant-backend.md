@@ -163,7 +163,7 @@ Defense in depth: an upstream plan or feature gate is your primary limiter;
 
 ## 5. Mounting
 
-See `guides/embedding-the-widget.md` for mounting the handler in any Node server, running it as
+See `docs/embedding-the-widget.md` for mounting the handler in any Node server, running it as
 a standalone process for other stacks, and wiring the widget on the page. The ordering rule
 applies: the handler reads the raw body, so mount it **before** your body parsers.
 

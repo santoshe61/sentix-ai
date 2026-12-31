@@ -8,8 +8,9 @@ Security problems go through [SECURITY.md](SECURITY.md), not a public issue.
 
 - Open an issue first for anything larger than a small fix, so the direction can be agreed before
   you spend time on it.
-- Read [`FEATURES.md`](FEATURES.md) to see what exists and what is not built yet. Its last section
-  is a good place to look for something to pick up.
+- Read the [README](README.md) to see what exists and what is not built yet. Its last section
+  ("Not built yet") is a good place to look for something to pick up. [`DEVELOPMENT.md`](DEVELOPMENT.md)
+  covers the repo layout, dev servers, tests, packaging and releasing.
 - Several things are deliberately left out (tenant ids, distributed locks, mandatory Redis, scopes
   beyond `requiresAuth`, exactly-once tool execution). A change that adds them will be declined
   unless it comes with a real use case.
@@ -26,7 +27,7 @@ npm install
 npm run build        # builds every package
 npm run typecheck
 npm test
-npm run dev          # real backend + widget together; see the README's Development section
+npm run dev          # real backend + widget together; see DEVELOPMENT.md
 ```
 
 For a real model in `npm run dev`, create `apps/api/.env` (it is gitignored) with
@@ -41,7 +42,8 @@ uses a built-in mock model. Never commit keys.
 | `apps/ui` | The chat widget (Preact); folded into the package as `dist/sentix.js` |
 | `packages/protocol`, `packages/types` | Shared contracts, bundled into `sentix-ai`, never published alone |
 | `skills/` | Generators for new storage adaptors, tools, channel adapters and guided flows |
-| `guides/`, `docs/` | How-tos and compliance docs |
+| `docs/` | How-tos and compliance docs (shipped in the package, linked from the README) |
+| `examples/` | Runnable plain-Node examples |
 
 ## What a change needs
 
@@ -57,7 +59,7 @@ uses a built-in mock model. Never commit keys.
 4. **A `changelog/` entry**, `changelog/yyyy-mm-dd-v{n}.md`: what changed and why, and the files
    touched. This is the project's detailed development log; the changeset is the short note users
    read.
-5. **README, `FEATURES.md` and the other docs** updated when the change alters documented
+5. **README, `DEVELOPMENT.md` and the other docs** updated when the change alters documented
    behavior, so they never contradict the code.
 
 ## Pull requests

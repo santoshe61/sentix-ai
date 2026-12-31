@@ -166,14 +166,14 @@ widget.on("ErrorEvent", (error) => report(error));
 
 **Signals** are the general way for your backend to tell the page something that is not a chat
 message (the language changed, the session ended, anything you define): see "Signals" in
-`FEATURES.md`. To let the widget apply the built-in ones itself, list them:
+the README. To let the widget apply the built-in ones itself, list them:
 `features: { signals: { builtIn: ["sentix.locale", "sentix.auth"] } }`. With `sentix.auth` listed, a
 server that rejects an expired token signs the user out in the widget; either way, listen for it to
 send the visitor to your login page.
 
 Some events are mutable and awaited so you can change what happens next, for example
 `FormEvent` with `stage: "answered"` lets you compress or replace uploaded files before they
-are sent. See `FEATURES.md` for the full list.
+are sent. See the README for the full list.
 
 Control methods you can call from any code: `openWindow()`, `closeWindow()`, `toggleWindow()`,
 `setMode("floating" | "embedded")`, `enterFullscreen()`, `exitFullscreen()`,

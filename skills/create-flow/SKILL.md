@@ -47,7 +47,7 @@ caller wants free-form answers or tool calling, that is `createSentixServer`, no
 7. **Text style.** Message text is Markdown plus `[text]{.class}` spans (`muted`, `red`, `green`,
    `blue`, `badge`, combinable, e.g. `[Paid]{.badge .green}`) and `#`/`##`/`###` headings. Use colour
    only where it carries meaning; never write HTML or other classes (they are dropped). Details:
-   FEATURES.md "Rich text in messages".
+   the README "Rich text in messages".
 8. **Where the file should go.** Default suggestion: `flows/<name>.ts` in the calling project.
 
 ## What to generate
@@ -108,14 +108,14 @@ over HTTP, as `guided-server.test.ts` does) with one assertion per branch.
 
 Ask whether a node should show pictures or a video. Add `media: [{ type: "image" | "video", url, caption?, poster?, fallback? }]` to the
 `message` node (or `media` in an action's result): `https` addresses only, at most 10 per node, a caption on each picture, a
-`fallback` text on anything important. See `guides/images-and-video.md`.
+`fallback` text on anything important. See `docs/images-and-video.md`.
 
 ## Language and notifications (ask when relevant)
 
 - **Several languages?** Ask which. Then make every user-visible string a function of `ctx` (`Localizable`: `text`,
   `hint`, `prompt`, `skip.label`, `authRequired.text` / `linkLabel`, option labels), keep option `value`s
   language-independent, add `phrases` in each script, and pass `strings` as a function. See
-  `guides/localising-a-guided-flow.md`.
+  `docs/localising-a-guided-flow.md`.
 - **Does the page need to know something** (language changed, user signed out)? Return
   `signals: [{ name, payload }]` from the action; built-in `sentix.*` names are applied by the widget only when the
   host lists them in `features.signals.builtIn`.

@@ -1,8 +1,10 @@
 # CLAUDE.md
 
-Project instructions for Claude Code (or any agent) working in this repo. Read `README.md` and
-`FEATURES.md` first for what this project is and what is built. This file only covers *how* to work
-in the repo day to day.
+Project instructions for Claude Code (or any agent) working in this repo. Read `README.md` (what the
+project is and what is built, written for people who use the package) and `DEVELOPMENT.md` (repo
+layout, dev servers, tests, packaging, releasing) first. This file only covers *how* to work in the
+repo day to day. README links to other files must be absolute GitHub `master` URLs, because the
+README is also the npm package page.
 
 ## Repo shape
 
@@ -15,6 +17,8 @@ Turbo monorepo (`workspaces: packages/*, apps/*`).
   backend/widget config.
 - `apps/*` — widget (`ui`, not published on its own) and backend (`api`, published as the single
   npm package `sentix-ai`, which also carries the built widget and bundles `packages/*`).
+- `docs/` — how-tos and compliance docs, shipped inside the npm package and linked from the README.
+- `examples/` — runnable plain-Node examples (`node examples/<name>/server.js`).
 - `skills/` — Agent Skills that scaffold new plug-in implementations (see `## Skills` below).
 - `changelog/` — one dated file per change (see `## Every code change` below). Gitignored: a local log for developers and AI agents only. The public record is the single `CHANGELOG.md`.
 

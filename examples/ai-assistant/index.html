@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bean There: AI assistant</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5; }
+    /* Theming is plain CSS variables on .sentix-root. */
+    .sentix-root { --sentix-color-green: #0a7a4b; }
+  </style>
+</head>
+<body>
+  <h1>Bean There ☕</h1>
+  <p>Open the chat and try <em>"where is order 1002?"</em> or <em>"book a table"</em>.</p>
+
+  <script src="/sentix.js"></script>
+  <script>
+    const bot = new window.SentixAI({
+      identity: { name: "Bean", description: "AI assistant" },
+      connection: { apiUrl: "/api" },
+      appearance: { primaryColor: "#7a4b2a", theme: "auto" },
+    });
+
+    // Listen to what happens in the chat, for example to send it to your analytics.
+    bot.on("TextEvent", (e) => console.log(e.source + ": " + e.content));
+  </script>
+</body>
+</html>

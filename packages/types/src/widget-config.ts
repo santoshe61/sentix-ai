@@ -30,7 +30,7 @@ export interface AttachmentsFeatureConfig {
   /**
    * Caps how much original (pre-optimization) file data the widget holds onto in memory at
    * once, across every attachment retained this session — see `AttachmentMetadata.original`
-   * (`@sentix-ai/protocol`) and `guides/attachment-compressor.md`'s companion discussion of why
+   * (`@sentix-ai/protocol`) and `docs/attachment-compressor.md`'s companion discussion of why
    * an original is retained at all: so the agent can request it back at full fidelity (via the
    * `requestOriginalAttachment` tool) if the optimized version turns out to have lost detail it
    * needed. Oldest-retained-first eviction once this cap is exceeded; every retained original is
@@ -48,7 +48,7 @@ export interface AttachmentsFeatureConfig {
    * framework just calls it" shape as `processAttachment` on the backend, but for the frontend's
    * pre-upload optimization step. `apps/ui` never imports or bundles the customer's chosen
    * library itself (still genuinely zero-dependency by default); the dependency, if any, lives
-   * entirely in the customer's own app bundle. See `guides/attachment-compressor.md` for a
+   * entirely in the customer's own app bundle. See `docs/attachment-compressor.md` for a
    * worked example.
    */
   attachmentCompressor?: {

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bean There: guided FAQ bot</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <h1>Bean There ☕</h1>
+  <p>Click the chat bubble in the corner. Try the menu, or type something like <em>"opening hours"</em>.</p>
+
+  <!-- 1. Load the widget. In production use the CDN with a pinned version (see the README). -->
+  <script src="/sentix.js"></script>
+  <script>
+    // 2. Create it. identity.name and connection.apiUrl are the only required settings.
+    new window.SentixAI({
+      identity: { name: "Bean There", description: "Ask us anything" },
+      connection: { apiUrl: "/api" },
+      // A guided bot speaks first: this sends one silent "start" turn when the chat opens.
+      features: { startOnOpen: true },
+    });
+  </script>
+</body>
+</html>

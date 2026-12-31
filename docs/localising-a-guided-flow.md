@@ -175,7 +175,7 @@ new window.SentixAI({
 widget.onSignal("sentix.locale", ({ payload }) => localStorage.setItem("language", payload.locale));
 ```
 
-See "Signals" in `FEATURES.md`. The widget's own interface texts (placeholder, buttons) are set with
+See "Signals" in the README. The widget's own interface texts (placeholder, buttons) are set with
 `i18n.strings`, a separate list.
 
 ## 6. WhatsApp's own words

@@ -4,7 +4,7 @@
  * agent-requested (`AttachmentCard`) and user-initiated (`Composer`) attachment pickers, so
  * neither one duplicates this logic. `optimizeAttachment` is the one entry point both pickers
  * should call — it resolves a customer's own `attachmentCompressor` (if configured) against
- * this module's built-ins; see `guides/attachment-compressor.md` for a worked example.
+ * this module's built-ins; see `docs/attachment-compressor.md` for a worked example.
  */
 import type { AttachmentsFeatureConfig } from "@sentix-ai/types";
 import { recompressPdf } from "./pdf-recompress.js";

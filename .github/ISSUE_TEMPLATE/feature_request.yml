@@ -19,4 +19,4 @@ body:
       label: What have you tried or considered instead?
   - type: markdown
     attributes:
-      value: Check `FEATURES.md` first, especially its last section: it lists what is not built yet and what was left out on purpose.
+      value: Check the README first, especially its last section ("Not built yet"): it lists what is not built yet and what was left out on purpose.
