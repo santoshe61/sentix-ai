@@ -4,6 +4,50 @@ All notable changes to `sentix-ai`, newest first. The short release notes that n
 come from Changesets (`.changeset/`, written to `apps/api/CHANGELOG.md` at release time). This file is
 the fuller development log, folded together at each release.
 
+## 0.3.0 — 2026-12-31
+
+No breaking changes and no upgrade steps; everything is additive. If your page sets a Content Security Policy and
+shows YouTube videos, add `img-src https://i.ytimg.com` (and `i.ytimg.com` to `media.allowedHosts` if you set it) so the
+new video thumbnail can load.
+
+### Added
+
+- **Widget lifecycle.** `reInit(overrides?, { replaceConfig?, keepConversation? })` starts a fresh conversation with a new
+  config and repaints, keeping the mount point, the auth token and your `on()` listeners (mounts again if the widget was
+  destroyed). `destroy({ keepListeners?, resetConversation? })` takes options (default unchanged: listeners are removed).
+  `isMounted()` tells whether the widget is on the page.
+- **`optionsLabel` on guided `message` nodes** (a string or a function of the turn). The engine resolves its own `strings`
+  once at the start of a turn, so on the turn an action changed the language the options card kept the old heading
+  ("Please choose one:" above buttons in the new language). A node's `optionsLabel` follows the language the action just set.
+- **`legacyMediaFallback`** (guided server option, off by default): also sends each `media` block as text (caption and
+  address) to a client that did not say it can draw media. Widgets released before `media` existed show only "this
+  version can't display this" for the block. The widget and the WhatsApp channel now declare support through the new
+  optional `ChatTurnRequest.uiKinds`, so they never get the extra line.
+- **`primaryLanguage(tag)`** in `sentix-ai/protocol` (`hi-IN` to `hi`).
+- **`MediaProvider.posterUrl(url)`** (optional): a thumbnail for the video card before the visitor presses play, used when
+  the block has no `poster`. It is checked like the player address (https, no credentials, a host of the provider) and
+  respects `media.allowedHosts`. The built-in YouTube provider uses `https://i.ytimg.com/vi/<id>/hqdefault.jpg`.
+
+### Fixed
+
+- **`init(overrides)` on a running widget now repaints it.** It only merged the config before, so a new
+  `i18n.strings`, `identity` or `appearance` showed nothing until a reload. It also refreshes the agent identity and mode,
+  and switches the transport when `connection.apiUrl` changes (supplying a missing `apiUrl` clears the "not set up" notice).
+  A human agent set with `setAgentIdentity()` is left alone. Calling `mount()` on a mounted widget no longer removes your
+  `on()` listeners.
+- **Embedded YouTube videos play.** The player frame sent no referrer and YouTube answered "Video player configuration
+  error" (153). The frame now sends the page's origin only (`strict-origin-when-cross-origin`, never the path or query);
+  pictures keep `no-referrer`.
+- **Signals are no longer replayed when a stream resumes.** They are live-only notifications, but the resume record kept
+  them, so a reconnect could run a host handler twice (a logout, a language switch). A signal sent while the client was
+  disconnected is lost.
+
+### Changed
+
+- The release workflow's `changesets/action` v2 input names and npm registry authentication are corrected (CI only).
+- The `sentix-ai` and `apps/ui` package descriptions use the renamed API names (`createSentixServer`,
+  `createSentixGuidedServer`, `dist/sentix.min.js`, `dist/sentix.js`).
+
 ## 0.2.0 — 2026-12-31
 
 Upgrade notes (a renamed or removed name keeps no alias, so update before upgrading):

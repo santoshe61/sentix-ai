@@ -105,6 +105,13 @@ export interface MediaProvider {
    * that id into the player address.
    */
   embedUrl(url: URL): string | null;
+  /**
+   * Optional picture to show before the visitor presses play, used only when the flow's block has
+   * no `poster` of its own. Return `null` for none. Same rules as the player address: `https`, no
+   * credentials, on one of `hosts`. Without it (and without a block `poster`) the card shows a plain
+   * grey box with the play button.
+   */
+  posterUrl?(url: URL): string | null;
 }
 
 /** Grouped, not one giant object — every option has a sensible default. */

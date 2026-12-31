@@ -1277,3 +1277,27 @@ test("commands: also a way out of a question, and an unknown phrase is not a com
   await h.turn({ text: "Asha" });
   assert.notEqual(lastStep(h).matchedBy, "command", "an ordinary answer is still an answer");
 });
+
+test("optionsLabel: a node's own heading follows the language an action just set, not the turn's strings", async () => {
+  // The turn's strings are resolved once, from the locale the turn *arrived* with, so on the turn
+  // an action switches to Hindi the engine's own heading is still English. A node `optionsLabel`
+  // reads the fields the action just wrote.
+  const flow: GuidedFlow<TestUser> = {
+    start: "start",
+    onUnmatched: "start",
+    nodes: {
+      start: { kind: "message", text: "Hi", options: [{ label: "Hindi", value: "hi", next: "setHi" }] },
+      setHi: { kind: "action", run: async () => ({ set: { lang: "hi" }, next: "menu" }) },
+      menu: {
+        kind: "message",
+        text: "मेनू",
+        optionsLabel: (ctx) => (ctx.fields.lang === "hi" ? "कृपया चुनें:" : "Please choose one:"),
+        options: [{ label: "वापस", value: "back", next: "start" }],
+      },
+    },
+  };
+  const h = harness({ flow });
+  await h.turn({ selectionValue: GUIDED_START_VALUE, locale: "en" });
+  const events = await h.turn({ selectionValue: "hi", locale: "en" });
+  assert.equal(optionsOf(events)?.label, "कृपया चुनें:");
+});

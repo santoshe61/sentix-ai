@@ -77,9 +77,10 @@ const flow: GuidedFlow = {
   },
 };
 
-function harness() {
+function harness(extra: { legacyMediaFallback?: boolean } = {}) {
   const engine = new GuidedEngine({
     flow,
+    ...extra,
     store: new MemoryStore(),
     strings: resolveGuidedStrings(),
     matchIntent: createBuiltinMatcher(),
@@ -168,4 +169,25 @@ test("validateFlow: static media with a bad url, or too many blocks, fails at bo
   assert.throws(() => validateFlow(base([{ type: "audio", url: "https://example.com/a.mp3" }])), /media\[0\]/);
   assert.throws(() => validateFlow(base(Array.from({ length: MAX_MEDIA_PER_RESULT + 1 }, (_, i) => PIC(i)))), /at most/);
   assert.throws(() => validateFlow(base("nope")), /media must be/);
+});
+
+test("legacyMediaFallback: off by default, a client that cannot draw media gets only the block", async () => {
+  const events = await harness()({ selectionValue: GUIDED_START_VALUE });
+  assert.deepEqual(shape(events), ["text:Is this your product?", "media:image", "media:image", "media:video", "options"]);
+});
+
+test("legacyMediaFallback: on, a client that did not list media also gets caption and address as text", async () => {
+  const events = await harness({ legacyMediaFallback: true })({ selectionValue: GUIDED_START_VALUE });
+  assert.deepEqual(shape(events), [
+    "text:Is this your product?",
+    "media:image", "text:Picture 1\nhttps://example.com/p1.jpg",
+    "media:image", "text:Picture 2\nhttps://example.com/p2.jpg",
+    "media:video", "text:https://example.com/tour.mp4",
+    "options",
+  ]);
+});
+
+test("legacyMediaFallback: on, a client that listed media gets no extra text", async () => {
+  const events = await harness({ legacyMediaFallback: true })({ selectionValue: GUIDED_START_VALUE, uiKinds: ["media"] });
+  assert.deepEqual(shape(events), ["text:Is this your product?", "media:image", "media:image", "media:video", "options"]);
 });

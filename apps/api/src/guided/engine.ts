@@ -132,6 +132,8 @@ export interface GuidedEngineOptions<TAuthUser> {
   greetings?: GreetingRule[];
   /** Extra "go back to the start" phrases (see `GuidedServerConfig.commands`). */
   commands?: string[];
+  /** Also send a media block as text for a client that did not list `media` (see `GuidedServerConfig.legacyMediaFallback`). */
+  legacyMediaFallback?: boolean;
   /** Words the message of a failed answer per turn (see `GuidedServerConfig.describeIssue`). */
   describeIssue?: GuidedIssueDescriber<TAuthUser>;
   matchIntent: IntentMatcher;
@@ -159,6 +161,8 @@ export interface GuidedTurnInput<TAuthUser> {
   /** The verified user, or undefined for an anonymous visitor. */
   authUser?: TAuthUser;
   locale?: string;
+  /** `ChatTurnRequest.uiKinds`: the optional block kinds the client says it can draw. */
+  uiKinds?: string[];
   /** Files delivered with this turn, already checked for size and real content type. */
   files?: GuidedFile[];
   /** The place the user shared (`message.location`), already shape-checked by the server. Personal
@@ -247,6 +251,8 @@ export class GuidedEngine<TAuthUser = unknown> {
   private readonly greetings: GreetingRule[] | undefined;
   /** The built-in commands plus the server's own, already normalised. */
   private readonly commands: ReadonlySet<string>;
+  /** See `GuidedEngineOptions.legacyMediaFallback`. */
+  private readonly legacyMediaFallback: boolean;
   private readonly describeIssue: GuidedIssueDescriber<TAuthUser> | undefined;
   private readonly matchIntent: IntentMatcher;
   private readonly ttl: number;
@@ -269,6 +275,7 @@ export class GuidedEngine<TAuthUser = unknown> {
     this.stringsResolver = options.stringsResolver;
     this.greetings = options.greetings;
     this.describeIssue = options.describeIssue;
+    this.legacyMediaFallback = options.legacyMediaFallback === true;
     this.commands = new Set([...GLOBAL_COMMANDS, ...(options.commands ?? []).map(normalizeText).filter((phrase) => phrase !== "")]);
     this.matchIntent = options.matchIntent;
     this.ttl = options.conversationTtlSeconds;
@@ -845,13 +852,14 @@ export class GuidedEngine<TAuthUser = unknown> {
   private async renderMessage(run: TurnRun<TAuthUser>, node: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser>): Promise<void> {
     const text = await this.localized(run, node.text);
     const hint = await this.localized(run, node.hint);
+    const optionsLabel = await this.localized(run, node.optionsLabel);
     const options = await this.resolveOptions(run, node);
     const media = typeof node.media === "function" ? await node.media(this.context(run)) : node.media;
     run.emit({ type: "text", content: text, ...(hint ? { hint } : {}) });
     this.emitMedia(run, media);
     // A runtime-built list that came out empty would leave the user stuck: offer the menu.
     run.state.offered = options.length > 0 ? options : [this.menuOption(run)];
-    this.emitOptions(run, run.state.offered, node);
+    this.emitOptions(run, run.state.offered, node, optionsLabel);
   }
 
   /** The `text_input` block an `ask` node shows: the node's `input` plus its label. The same
@@ -905,6 +913,13 @@ export class GuidedEngine<TAuthUser = unknown> {
       const block = { ...raw, kind: "media" } as MediaBlock;
       if (isUiBlock(block)) {
         run.emit({ type: "ui", block });
+        // A widget built before `media` existed cannot draw the block and would show only "this
+        // version can't display this". When the host opted in, the same picture also goes as text
+        // (caption and address) to any client that did not say it can draw media. A client that did
+        // (the current widget, WhatsApp) never sees the extra line.
+        if (this.legacyMediaFallback && !run.input.uiKinds?.includes("media")) {
+          run.emit({ type: "text", content: block.caption ? `${block.caption}\n${block.url}` : block.url });
+        }
         continue;
       }
       console.warn("[sentix] guided flow: a media block was refused (needs type image|video and an https url without credentials); sending its fallback text.");
@@ -1057,7 +1072,8 @@ export class GuidedEngine<TAuthUser = unknown> {
     if (node?.kind === "locate") return this.renderLocate(run, node);
     if (run.state.offered.length === 0) run.state.offered = [this.menuOption(run)];
     // The same card as before the error: a message node keeps drawing its options the way it chose.
-    this.emitOptions(run, run.state.offered, node?.kind === "message" ? node : undefined);
+    const messageNode = node?.kind === "message" ? node : undefined;
+    this.emitOptions(run, run.state.offered, messageNode, await this.localized(run, messageNode?.optionsLabel));
   }
 
   // ---------------------------------------------------------------------------------------
@@ -1069,10 +1085,12 @@ export class GuidedEngine<TAuthUser = unknown> {
    * chose any. Each field is left out of the block when the node did not set it, so a plain card is
    * byte-for-byte what older servers sent.
    */
-  private optionsBlock(run: TurnRun<TAuthUser>, node: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser> | undefined, options: OfferedOption[]): OptionsBlock {
+  private optionsBlock(run: TurnRun<TAuthUser>, node: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser> | undefined, options: OfferedOption[], label?: string): OptionsBlock {
     return {
       kind: "options",
-      label: run.strings.optionsLabel,
+      // The node's own heading (already resolved) wins over the per-turn table, which may still be
+      // in the language the user just left.
+      label: label || run.strings.optionsLabel,
       options: options.map((o) => ({ label: o.label, value: o.value, ...(o.description !== undefined ? { description: o.description } : {}) })),
       ...(node?.display !== undefined ? { display: node.display } : {}),
       ...(node?.searchable !== undefined ? { searchable: node.searchable } : {}),
@@ -1087,9 +1105,10 @@ export class GuidedEngine<TAuthUser = unknown> {
    * @param node The `message` node the options belong to, when they are its own: it supplies
    *   `display`, `searchable`, `multiple`, `defaultValue` and `validations`. Left out for the
    *   engine's own cards (a shortlist, the menu button, a skip choice), which are always buttons.
+   * @param label The node's resolved `optionsLabel`, when it set one; otherwise the `strings` value.
    */
-  private emitOptions(run: TurnRun<TAuthUser>, options: OfferedOption[], node?: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser>): void {
-    run.emit({ type: "ui", block: this.optionsBlock(run, node, options) });
+  private emitOptions(run: TurnRun<TAuthUser>, options: OfferedOption[], node?: MessageNode<TAuthUser> | MultiMessageNode<TAuthUser>, label?: string): void {
+    run.emit({ type: "ui", block: this.optionsBlock(run, node, options, label) });
   }
 
   /** The text to show for a failed answer. A missing answer uses the flow's own "invalid answer"

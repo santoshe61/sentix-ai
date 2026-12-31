@@ -21,8 +21,9 @@ Every turn carries an optional `locale`, a short BCP-47-style tag such as `"hi"`
   value that is not a valid tag means "no locale" for that message.
 - **Your own channel:** whatever your `ChannelAdapter` puts in `ChatTurnRequest.locale`.
 
-`primaryLanguage`-style normalisation (`hi-IN` to `hi`) is yours to do in the functions below, so
-the rule fits your catalogs.
+`primaryLanguage(tag)` (from `sentix-ai/protocol`) turns `hi-IN` into `hi`, so you can pick a catalog
+from the full tag the browser sends. Use it in the functions below, or match the full tag yourself
+when your catalogs are per region.
 
 ## 2. Your flow's text: `ctx.locale`
 

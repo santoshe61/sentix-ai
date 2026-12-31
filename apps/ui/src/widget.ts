@@ -1,5 +1,7 @@
 import { h, render } from "preact";
 import type {
+  DestroyOptions,
+  ReInitOptions,
   SentixConfigOptions,
   SentixWidget,
   FormAnswerType,
@@ -43,7 +45,7 @@ import { pickGreeting } from "./greeting.js";
 import { WidgetEventBus } from "./events.js";
 import { injectStyles } from "./styles.js";
 import { createInitialState, WidgetStore } from "./state.js";
-import type { TranscriptItem } from "./state.js";
+import type { TranscriptItem, WidgetState } from "./state.js";
 import type { Transport } from "./transport/types.js";
 import { MisconfiguredTransport } from "./transport/misconfigured-transport.js";
 import { FetchTransport } from "./transport/fetch-transport.js";
@@ -53,6 +55,9 @@ import { App } from "./ui/App.js";
 
 /** The `"answered"` stage of `FormEvent`, the one whose payload a host listener may change. */
 type AnsweredFormEvent = Extract<WidgetEventMap["FormEvent"], { stage: "answered" }>;
+
+/** The optional `ui` block kinds this widget build can draw, sent on every turn (`ChatTurnRequest.uiKinds`). */
+const WIDGET_UI_KINDS: string[] = ["media"];
 
 /** Default cap on total in-memory bytes across every retained original attachment at once —
  *  `AttachmentsFeatureConfig.retainOriginalsMaxBytes`'s own default, mirrored here since
@@ -82,7 +87,13 @@ export class SentixWidgetImpl implements SentixWidget {
   private config: SentixConfigOptions;
   readonly store: WidgetStore;
   private readonly eventBus = new WidgetEventBus();
-  private readonly transport: Transport;
+  /** Where turns are sent. Replaced when `init()`/`reInit()` changes `connection.apiUrl`, unless a
+   *  transport was passed to the constructor (`customTransport`), which always wins. */
+  private transport: Transport;
+
+  /** True when the constructor was given its own transport (tests, the dev page): config changes
+   *  never swap it out. */
+  private readonly customTransport: boolean;
 
   /** Opaque token from `setAuth()` — forwarded as-is on every turn request, never inspected. */
   private authToken: unknown = null;
@@ -153,7 +164,7 @@ export class SentixWidgetImpl implements SentixWidget {
 
   /** True when there is no `connection.apiUrl` and no explicit transport: the widget cannot talk
    *  to anything and says so (see the class doc comment). */
-  private readonly misconfigured: boolean;
+  private misconfigured: boolean;
 
   /** The conversation id the guided "start" turn (`features.startOnOpen`) was already sent for,
    *  so reopening the window never sends it twice for the same conversation. */
@@ -182,6 +193,11 @@ export class SentixWidgetImpl implements SentixWidget {
     silent: boolean;
   } | null = null;
 
+  /** The visitor-facing "this chat is not set up" text: the host's `configErrorMessage`, or English. */
+  private configErrorText(): string {
+    return this.config.i18n?.strings?.configErrorMessage ?? "This chat isn't set up yet. Please contact the site owner.";
+  }
+
   /**
    * Shows the "this chat is not set up" notice and locks the composer when the widget has no
    * `connection.apiUrl` and no transport (R5). Called from the constructor and again after
@@ -190,9 +206,7 @@ export class SentixWidgetImpl implements SentixWidget {
    */
   private applyConfigurationNotice(): void {
     if (!this.misconfigured) return;
-    const message =
-      this.config.i18n?.strings?.configErrorMessage ??
-      "This chat isn't set up yet. Please contact the site owner.";
+    const message = this.configErrorText();
     console.error("[sentix] connection.apiUrl is empty: the widget has nothing to talk to. Set connection.apiUrl.");
     this.store.setState((s) => ({
       composerLocked: true,
@@ -202,6 +216,7 @@ export class SentixWidgetImpl implements SentixWidget {
 
   constructor(configOptions: SentixConfigOptions, transport?: Transport) {
     this.config = mergeConfig(DEFAULT_CONFIG, configOptions);
+    this.customTransport = transport !== undefined;
     this.misconfigured = !transport && !this.config.connection.apiUrl;
     // Evaluated after merging, not as a default parameter value, specifically so the choice can
     // depend on the merged `connection.apiUrl` — see this class's doc comment above.
@@ -245,11 +260,85 @@ export class SentixWidgetImpl implements SentixWidget {
 
   init(configOverride?: Partial<SentixConfigOptions>): void {
     if (configOverride) {
-      this.config = mergeConfig(this.config, configOverride);
+      this.applyConfigOverride(mergeConfig(this.config, configOverride), configOverride);
     }
     if (this.config.appearance.mount !== false && !this.container) {
       this.mount(this.defaultMountSelector());
     }
+  }
+
+  reInit(configOverride?: Partial<SentixConfigOptions>, options?: ReInitOptions): void {
+    // Whatever the visitor was waiting on belongs to the conversation being thrown away.
+    this.abortInFlightTurns();
+    const next =
+      options?.replaceConfig === true
+        ? mergeConfig(DEFAULT_CONFIG, configOverride ?? {})
+        : mergeConfig(this.config, configOverride ?? {});
+    this.applyConfigOverride(next, configOverride ?? {}, options?.replaceConfig === true);
+    // The same reset a host gets from `resetConversation()` (new conversation id, auth kept, the
+    // start turn allowed again); it also re-reads the identity from the config just applied.
+    // `keepConversation: true` skips it, e.g. for a pure re-skin that must not lose the chat.
+    if (options?.keepConversation !== true) this.resetConversation();
+    if (this.container) {
+      this.renderTree();
+    } else if (this.config.appearance.mount !== false) {
+      this.mount(this.defaultMountSelector());
+    }
+  }
+
+  isMounted(): boolean {
+    return this.container !== null;
+  }
+
+  /**
+   * Makes `next` the widget's config and brings everything derived from it up to date: the
+   * transport (when `connection.apiUrl` changed and no custom transport was given), the agent
+   * identity and placement mode held in the store, and — when already mounted — the rendered
+   * tree. That last step is what lets `init({ i18n })` or `init({ appearance })` repaint a running
+   * widget; before, the config was only merged and nothing re-rendered until a remount.
+   *
+   * @param next The complete config to use from now on.
+   * @param override What the caller passed, to tell which store fields it meant to change (a field
+   *   the caller never named is left alone, so `init({ i18n })` cannot undo `setAgentIdentity()`).
+   * @param full True when `next` was built from the defaults (`reInit`'s `replaceConfig`), so every
+   *   derived field is refreshed rather than only the named ones.
+   */
+  private applyConfigOverride(next: SentixConfigOptions, override: Partial<SentixConfigOptions>, full = false): void {
+    const previousApiUrl = this.config.connection.apiUrl;
+    const wasMisconfigured = this.misconfigured;
+    this.config = next;
+
+    if (!this.customTransport && (full || next.connection.apiUrl !== previousApiUrl)) {
+      this.misconfigured = !next.connection.apiUrl;
+      if (wasMisconfigured && !this.misconfigured) {
+        // The host just supplied the missing address: drop the "not set up" notice and unlock.
+        this.store.setState((s) => ({
+          composerLocked: false,
+          transcript: s.transcript.filter((i) => !(i.kind === "error" && !i.retryable && i.message === this.configErrorText())),
+        }));
+      } else if (!wasMisconfigured && this.misconfigured) {
+        this.applyConfigurationNotice();
+      }
+      this.transport = next.connection.apiUrl ? new FetchTransport(next.connection.apiUrl) : new MisconfiguredTransport();
+      if (next.connection.apiUrl) {
+        void fetchHandshake(next.connection.apiUrl).then((info) => {
+          // Ignore an answer for an address the host has since moved away from.
+          if (this.config.connection.apiUrl === next.connection.apiUrl) this.store.setState({ maxUserInputTokens: info.maxUserInputTokens });
+        });
+      }
+    }
+
+    const patch: Partial<WidgetState> = {};
+    if (full || override.identity?.name !== undefined || override.identity?.avatar !== undefined) {
+      // Only a bot identity is replaced: a human agent set by `setAgentIdentity()` stays.
+      if (this.store.getState().agentIdentity.type === "bot") {
+        patch.agentIdentity = { name: next.identity.name, avatar: next.identity.avatar, type: "bot" };
+      }
+    }
+    if (full || override.appearance?.mode !== undefined) patch.mode = next.appearance.mode ?? "floating";
+    if (Object.keys(patch).length > 0) this.store.setState(patch);
+
+    if (this.container) this.renderTree();
   }
 
   mount(selector: string): void {
@@ -257,8 +346,9 @@ export class SentixWidgetImpl implements SentixWidget {
     if (this.container) {
       // Re-mounting without destroy() first would leave the previous container orphaned in the
       // DOM — tear it down first so mount() is always safe to call again (e.g. after the host
-      // page re-renders its own layout and the previous mount point no longer exists).
-      this.destroy();
+      // page re-renders its own layout and the previous mount point no longer exists). The host's
+      // listeners are kept: moving the widget is not the host asking to stop listening.
+      this.destroy({ keepListeners: true });
     }
     const container = document.createElement("div");
     container.className = "sentix-widget-root";
@@ -299,7 +389,7 @@ export class SentixWidgetImpl implements SentixWidget {
     }
   }
 
-  destroy(): void {
+  destroy(options?: DestroyOptions): void {
     if (!this.container) return;
     // Cancel every in-flight turn before tearing down — an orphaned fetch/EventSource still
     // streaming into a destroyed component tree is exactly the "duplicate/zombie widget" failure
@@ -311,7 +401,11 @@ export class SentixWidgetImpl implements SentixWidget {
     // Clear host-registered on() listeners too — otherwise a destroy()+mount() cycle (an SPA
     // component unmounting/remounting) leaves every listener from the old mount still firing
     // alongside whatever the host re-registers on the new one.
-    this.eventBus.clear();
+    // `keepListeners: true` is for a host that tears down and rebuilds the widget on purpose
+    // (a route change that re-mounts) and does not want to re-register everything.
+    if (options?.keepListeners !== true) this.eventBus.clear();
+    // `resetConversation: true` also discards the chat, so a later mount() starts clean.
+    if (options?.resetConversation === true) this.resetConversation();
     render(null, this.container);
     this.container.remove();
     this.container = null;
@@ -1025,6 +1119,9 @@ export class SentixWidgetImpl implements SentixWidget {
       },
       token: this.authToken,
       locale: this.config.i18n?.locale,
+      // Tells a server this widget can draw `media` blocks, so one that also sends the link as text
+      // for older widgets (`legacyMediaFallback`) can skip it here.
+      uiKinds: WIDGET_UI_KINDS,
       // Everything *before* this turn — this turn's own message is already carried by `message`
       // above, never duplicated into transcriptSoFar too (see ChatTurnRequest's own doc comment).
       // Omitted entirely (not just empty) until we've actually seen the backend is in

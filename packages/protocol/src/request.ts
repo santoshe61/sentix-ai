@@ -62,6 +62,11 @@ export interface ChatTurnRequest {
    *  backend i18n interface — system prompt assembly appends a "respond in {locale}"
    *  instruction from this field, nothing else changes. */
   locale?: string;
+  /** The `ui` block kinds this client can draw beyond the original set (today: `"media"`). A
+   *  widget that has `media` support lists it; one that predates it sends nothing, which is how a
+   *  server that opted in (`GuidedServerConfig.legacyMediaFallback`) knows to also send the link as
+   *  text. Absent means "unknown", never "supports nothing". */
+  uiKinds?: string[];
   /** Present only when this turn carries one or more attachments — absent, not an empty array,
    *  for the overwhelmingly common no-attachment turn. Metadata only; see `AttachmentMetadata`'s
    *  own doc comment for where the actual bytes travel. */

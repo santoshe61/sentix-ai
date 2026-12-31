@@ -115,7 +115,10 @@ Override through `i18n.strings`: `mediaLoadFailed`, `mediaBlocked`, `mediaOpen`,
 
 If your page sets a CSP, allow what you use: `img-src` for pictures and posters, `media-src` for
 video files, and `frame-src https://www.youtube-nocookie.com https://player.vimeo.com` (plus your
-own providers' player hosts) for embedded players.
+own providers' player hosts) for embedded players. A YouTube video with no `poster` of its own shows
+YouTube's thumbnail, so also allow `img-src https://i.ytimg.com`; without it (or if `media.allowedHosts`
+leaves it out) the card shows a plain box with the play button. The player frame sends your page's origin
+as its referrer (not the full address): YouTube refuses to play without one.
 
 ## 4. On WhatsApp
 
@@ -153,6 +156,7 @@ send the block's `fallback` text (or the caption and `url`) rather than drop the
 
 - [ ] Every address is `https` and reachable by the viewer's browser (and by Meta, for WhatsApp).
 - [ ] Captions on every picture (they are the alternative text).
+- [ ] Widgets released before `media` existed show only "this version can't display this" for the block. While some are still in use, set `legacyMediaFallback: true` on `createSentixGuidedServer`: each block is then also sent as text (caption and address) to any client that did not list `media` in `ChatTurnRequest.uiKinds`. The current widget and WhatsApp declare support and get no extra line; a custom channel that draws media itself should send `uiKinds: ["media"]` too.
 - [ ] `fallback` set on anything important, in case the media cannot be shown.
 - [ ] CSP allows `img-src`, `media-src` and `frame-src` for what you use.
 - [ ] `media.allowedHosts` set if you want to limit where media may come from.

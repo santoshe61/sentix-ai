@@ -60,6 +60,10 @@ export function wrapEmitWithResumeRecording(
 }
 
 async function recordEvent(store: Store, conversationId: string, message: ChatStreamMessage): Promise<void> {
+  // Signals are live-only notifications ("at most once", see `SignalEvent`): replaying one on a
+  // reconnect would run a host's handler a second time (a logout, a language switch, a counter).
+  // The turn's record still advances normally for every other event.
+  if (message.event.type === "signal") return;
   const existing = (await store.get(resumeKey(message.turnId))) as ResumeRecord | undefined;
   const record: ResumeRecord = existing ?? { conversationId, state: "running", events: [] };
   record.events.push(message);
