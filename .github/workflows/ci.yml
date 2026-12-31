@@ -1,5 +1,24 @@
-# Continuous integration: every push and pull request must build, typecheck, pass all tests, and
-# produce a self-contained npm tarball (`release:verify` installs it into an empty project).
+# Continuous integration and release, in one pipeline.
+#
+#   verify  - every push and pull request must build, typecheck, pass all tests, and produce a
+#             self-contained npm tarball (`release:verify` installs it into an empty project).
+#   release - master pushes only, after `verify` is green AND a reviewer approves the `npm-release`
+#             environment. Releases `sentix-ai` with Changesets (https://github.com/changesets/changesets):
+#               - If unreleased changesets (.changeset/*.md) exist, the action opens or updates a
+#                 "Version Packages" pull request that bumps the version and writes
+#                 apps/api/CHANGELOG.md. Merging that pull request is the release.
+#               - If there are none and the version in apps/api/package.json is not on npm yet, the
+#                 action publishes it to npm and creates the matching GitHub release (tag + notes).
+#                 This is also how the very first release goes out.
+#
+# One-time setup:
+#   1. Repository secret NPM_TOKEN: an npm automation token for the account that owns `sentix-ai`.
+#   2. Settings -> Actions -> General -> "Allow GitHub Actions to create and approve pull requests".
+#   3. Settings -> Environments -> New environment `npm-release` -> "Required reviewers". This is the
+#      manual approval gate; without it the environment is created empty and the job runs ungated.
+#
+# Only apps/api is published. packages/protocol, packages/types and apps/ui are private workspaces
+# that `scripts/package-widget.mjs` folds into the tarball; they are versioned together with it.
 name: CI
 
 on:
@@ -7,7 +26,7 @@ on:
     branches: [master]
   pull_request:
 
-# Read-only is enough — this workflow never writes to the repo or to npm.
+# Read-only by default — `verify` never writes to the repo or to npm. `release` widens this itself.
 permissions:
   contents: read
 
@@ -27,3 +46,43 @@ jobs:
       - run: npm test
       # Packs apps/api, installs the tarball into a clean project, imports every entry point.
       - run: npm run release:verify
+
+  release:
+    # Runs only after verification passes, and only for pushes to master — it shows as "skipped" on
+    # pull requests, so fork PRs never reach the secrets below.
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    # Approval gate: the job pauses here until a required reviewer approves it in the Actions UI.
+    environment: npm-release
+    # One release run at a time, so two quick merges cannot publish concurrently.
+    concurrency: release-${{ github.ref }}
+    permissions:
+      contents: write        # push the version commit/tags, create GitHub releases
+      pull-requests: write   # open the "Version Packages" pull request
+      id-token: write        # npm provenance (a signed statement of what built the tarball)
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      # Jobs do not share a filesystem, so install again; `npm run release` rebuilds before publishing.
+      - run: npm ci
+
+      - uses: changesets/action@v2
+        with:
+          version: npm run version
+          publish: npm run release
+          title: "Version Packages"
+          commit: "Version Packages"
+          # Creates the GitHub release (tag + notes from the changelog) next to the npm publish.
+          createGithubReleases: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # setup-node (registry-url above) writes its own npm config that reads NODE_AUTH_TOKEN
+          # and tells npm to use it instead of ~/.npmrc. Without this line it holds a placeholder
+          # token and `npm publish` fails with an auth error, even when NPM_TOKEN is set.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"

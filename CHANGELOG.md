@@ -4,7 +4,7 @@ All notable changes to `sentix-ai`, newest first. The short release notes that n
 come from Changesets (`.changeset/`, written to `apps/api/CHANGELOG.md` at release time). This file is
 the fuller development log, folded together at each release.
 
-## 0.2.0 — 2026-12-30
+## 0.2.0 — 2026-12-31
 
 Upgrade notes (a renamed or removed name keeps no alias, so update before upgrading):
 
@@ -110,6 +110,11 @@ Upgrade notes (a renamed or removed name keeps no alias, so update before upgrad
 
 - The dev sandbox (`npm run dev` fixtures) uses a neutral multi-tenant example (`window.__sentix.setAuth({ tenantId: "tenant-1" })`).
 - Tests render components for real with a small fake DOM (`apps/ui/src/test-dom.ts`), still with no DOM dependency.
+- **CI and release are one workflow** (`.github/workflows/ci.yml`): a `release` job runs only for pushes to `master`, after
+  `verify` passes and a reviewer approves the `npm-release` environment. It publishes to npm and creates the GitHub
+  release. Verification no longer runs twice per push.
+- `package-lock.json` is back in sync with `apps/ui` (Preact 10); the first 0.2.0 release run had failed at `npm ci`
+  with `Missing: preact@10.29.8 from lock file`.
 
 ## 0.1.0 — 2026-12-26
 
