@@ -11,6 +11,7 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 const SAMPLE: HandshakeInfo = {
+  version: "1.2.3",
   maxUserInputTokens: 777,
   maxResponseTokens: 512,
   turnBudgetMs: 30_000,

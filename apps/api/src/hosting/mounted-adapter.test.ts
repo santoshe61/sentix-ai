@@ -66,6 +66,7 @@ class MemoryStore implements Store {
 }
 
 const SAMPLE_HANDSHAKE: HandshakeInfo = {
+  version: "1.2.3",
   maxUserInputTokens: 2000,
   maxResponseTokens: 1024,
   turnBudgetMs: 60_000,

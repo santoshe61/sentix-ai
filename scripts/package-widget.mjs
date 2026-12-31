@@ -112,6 +112,27 @@ function requireBuilt(path, hint) {
 requireBuilt(widgetSource, 'run "npm run build" (repo root) or "npm run build -w apps/ui" first');
 requireBuilt(apiDistDir, 'run "npm run build" (repo root) or "npm run build -w apps/api" first');
 
+// Version guard. The widget compares its own build version with the one the backend reports and
+// warns on a mismatch, so the two must be the same number in every release. The changesets `fixed`
+// group already keeps the package.json versions equal; this makes sure the widget bundle really
+// carries that version (a stale Turbo cache or a hand-edited file would otherwise slip through
+// and make every consumer see a false warning, or none when there is a real one).
+{
+  const readVersion = (file) => JSON.parse(readFileSync(join(repoRoot, file), "utf8")).version;
+  const apiVersion = readVersion("apps/api/package.json");
+  const uiVersion = readVersion("apps/ui/package.json");
+  if (apiVersion !== uiVersion) {
+    console.error(`[package-widget] version mismatch: apps/api is ${apiVersion} but apps/ui is ${uiVersion}. They are released together (changesets "fixed" group) and must match.`);
+    process.exit(1);
+  }
+  // The minifier may write the string with double quotes, single quotes or backticks.
+  const quotedVersion = new RegExp("([\"'`])" + apiVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\1");
+  if (!quotedVersion.test(readFileSync(widgetSource, "utf8"))) {
+    console.error(`[package-widget] apps/ui/dist/sentix.js does not contain the version ${apiVersion}. It was built from a different version: run "npm run build" again (clear the Turbo cache with "npx turbo run build --force" if it persists).`);
+    process.exit(1);
+  }
+}
+
 copyFileSync(widgetSource, widgetDest);
 copyFileSync(widgetSource, minDest);
 cpSync(docsSource, docsDest, { recursive: true });

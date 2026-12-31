@@ -4,6 +4,7 @@ import type { AttachmentInput, SentixServer, GuidedFile, GuidedServerConfig, Sto
 import { TieredStore } from "./store/tiered-store.js";
 import { ServerEventBus } from "./server-event-bus.js";
 import { createMountedHandler, DEFAULT_MAX_MULTIPART_BODY_BYTES } from "./hosting/mounted-adapter.js";
+import { SENTIX_VERSION } from "./version.js";
 import { createWhatsAppHandler, WHATSAPP_WEBHOOK_PATH } from "./hosting/whatsapp-adapter.js";
 import { createCancelAuthorizer, handleResumeRequest, wrapEmitWithResumeRecording } from "./turn/resume.js";
 import { authorizeRating, handleRating } from "./rating/rating.js";
@@ -273,6 +274,7 @@ export function createSentixGuidedServer<TAuthUser = unknown>(config: GuidedServ
   };
 
   const getHandshakeInfo = (): HandshakeInfo => ({
+    version: SENTIX_VERSION,
     maxUserInputTokens: GUIDED_MAX_INPUT_TOKENS,
     maxResponseTokens: 0, // not applicable: there is no model response to cap
     turnBudgetMs: 30_000,

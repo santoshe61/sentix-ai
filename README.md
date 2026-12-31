@@ -55,13 +55,13 @@ node examples/guided-faq/server.js                # a menu bot, no API key
 
 ```text
  browser                                 your server (Node >= 22.5)
-┌───────────────────┐   HTTPS / SSE   ┌─────────────────────────────────────────────────┐
+┌───────────────────┐   HTTPS / SSE    ┌──────────────────────────────────────────────────────┐
 │ widget            │ ──────────────▶ │ createSentixServer()  or  createSentixGuidedServer() │
-│ (sentix.min.js,   │ ◀────────────── │   Gateway: origin, rate limits, auth, validation │
-│  from the npm CDN)│                 │   AI agent (model + your tools)  |  flow (rules) │
-└───────────────────┘                 │   Store · StorageAdaptor · your tools            │
- WhatsApp ── webhook ───────────────▶ │   Web channel · WhatsApp channel                 │
-                                      └─────────────────────────────────────────────────┘
+│ (sentix.min.js,   │ ◀────────────── │   Gateway: origin, rate limits, auth, validation     │
+│  from the npm CDN)│                 │   AI agent (model + your tools)  |  flow (rules)      │
+└───────────────────┘                 │   Store · StorageAdaptor · your tools                 │
+ WhatsApp ── webhook ───────────────▶ │   Web channel · WhatsApp channel                     │
+                                      └───────────────────────────────────────────────────────┘
 ```
 
 ### The frontend (the widget)
@@ -120,6 +120,13 @@ Backend needs Node.js 22.5 or newer.
   This script runs on your visitors' pages, so a floating "latest" URL is a supply-chain risk.
 - `identity.name` and `connection.apiUrl` are the only required settings. An empty `apiUrl` shows a "not set up" notice.
 - Using React, Vue, Angular, a CMS or micro-frontends? See [embedding the widget](https://github.com/santoshe61/sentix-ai/blob/master/docs/embedding-the-widget.md).
+- **Keep the widget and the backend on the same version.** They are released together. When the widget starts it asks your backend which version it runs (`GET /handshake`) and, if the two differ, prints a bold warning in the browser console with the exact script tag to use. It is only a warning: the widget keeps working.
+
+  ```text
+  [sentix-ai] Widget 0.3.0 does not match server 0.4.0 (minor version difference). Update your script tag to: https://cdn.jsdelivr.net/npm/sentix-ai@0.4.0/dist/sentix.min.js
+  ```
+
+  The check runs before anything else in the widget, so you see it even if the widget then fails to start. It cannot help if the script itself fails to load, and widgets released before this check existed do not have it.
 
 ### Backend: guided mode (no AI)
 
@@ -685,7 +692,7 @@ createSentixServer({
 
 Token counts are `characters / 4` (`estimateTokens`), an approximation. At startup the server logs notes for risky combinations (for
 example `allowedOrigins: "*"`, rate limits on a single-instance store, WhatsApp without a `storageAdaptor`, no signing secret): read them on first run.
-`GET /handshake` returns the limits to the widget as a small masked binary payload (not a security boundary); if it fails the widget uses conservative defaults.
+`GET /handshake` returns the limits and the backend's version to the widget as a small masked binary payload (not a security boundary); if it fails the widget uses conservative defaults.
 More: [guardrails options](https://github.com/santoshe61/sentix-ai/blob/master/docs/guardrails-options.md), [security threat model](https://github.com/santoshe61/sentix-ai/blob/master/docs/security-threat-model.md), [privacy policy guidance](https://github.com/santoshe61/sentix-ai/blob/master/docs/privacy-policy-guidance.md).
 
 ### The widget in your page
@@ -1083,7 +1090,7 @@ Listed so nothing is mistaken for a promise.
 - **Transcript download** and a conversation-close event carrying the transcript.
 - **A built-in way for the model itself to ask a question or request a file.** Blocks come from tools and guided flows only.
 - **Pluggable custom channel adapters and importable bundled defaults** (`SqliteStorageAdaptor`, `TieredStore`): the server accepts only the built-in Web and WhatsApp channels.
-- **Protocol version negotiation** between widget and backend.
+- **Protocol version negotiation** between widget and backend. (A version-mismatch *warning* exists, see [Frontend](#frontend); nothing is negotiated or blocked.)
 - **WhatsApp:** enforcement of the 24-hour window and templates, and compiling a whole guided flow into one WhatsApp Flow (a static Flow cannot branch or loop).
 - **File fields in a form**, and a guided `form` node.
 - **Turning a typed address into a place** (geocoding).

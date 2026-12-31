@@ -1,5 +1,6 @@
 import type { SentixConfigOptions } from "@sentix-ai/types";
 import { SentixWidgetImpl } from "./widget.js";
+import { checkVersionFirst } from "./version-check.js";
 
 /**
  * Public entry point. This module's *default* export is deliberately the only value export —
@@ -13,7 +14,9 @@ import { SentixWidgetImpl } from "./widget.js";
  */
 export default class SentixAI extends SentixWidgetImpl {
   constructor(configOptions: SentixConfigOptions) {
-    super(configOptions);
+    // `checkVersionFirst` is an argument, so it runs BEFORE the widget's constructor: a breaking
+    // change that makes startup throw can then no longer hide the version-mismatch warning.
+    super(checkVersionFirst(configOptions));
   }
 }
 

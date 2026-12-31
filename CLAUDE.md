@@ -53,6 +53,17 @@ Five checks, every time code changes — not for pure discussion/planning turns:
 
 1. Club all the `changelog/` entries and add a next release version entry in `CHANGELOG.md` on top of the versions section. Then remove those files from `changelog/`
 
+## Frozen contracts (never move, rename or reorder)
+
+The widget's version check (`apps/ui/src/version-check.ts`) runs before any other widget code, so it can
+warn about a widget/backend version mismatch even when a breaking change makes the rest of the widget
+crash. It only works while these two things stay exactly as they are, in every future version:
+
+1. The `connection.apiUrl` option of `new SentixAI(...)`.
+2. The first 7 bytes of the `GET /handshake` body (schema byte, then major / minor / patch as
+   little-endian uint16, all XOR-masked). Add new handshake fields only after them. A golden-bytes test in
+   `packages/protocol/src/handshake.test.ts` guards this; never "fix" that test by changing its expected bytes.
+
 ## Code quality
 
 - **TypeScript strict, always.** `tsconfig.base.json` already sets `"strict": true` for every

@@ -9,6 +9,7 @@ import { decodeHandshake } from "@sentix-ai/protocol";
  * `server.ts`'s handshake closure falls back to when a customer hasn't configured them.
  */
 export const FALLBACK_HANDSHAKE_INFO: HandshakeInfo = {
+  version: "0.0.0",
   maxUserInputTokens: 2000,
   maxResponseTokens: 1024,
   turnBudgetMs: 60_000,

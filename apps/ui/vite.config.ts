@@ -1,4 +1,11 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
+
+/** The widget's own version. Read from THIS workspace's package.json (not apps/api's) so that a
+ *  version bump changes a file Turbo already hashes for this build; reading another workspace's
+ *  file could let a cached build keep a stale version. The changesets `fixed` group keeps both
+ *  versions equal, and `scripts/package-widget.mjs` fails the pack if they ever differ. */
+const widgetVersion = (JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 /**
  * No @preact/preset-vite plugin — that would be a third-party dependency purely for JSX
@@ -15,6 +22,8 @@ import { defineConfig } from "vite";
  * then double-declare it and fail the build.
  */
 export default defineConfig({
+  // Replaced with the version string at build time; read by `src/version-check.ts`.
+  define: { __SENTIX_VERSION__: JSON.stringify(widgetVersion) },
   esbuild: {
     jsxFactory: "h",
     jsxFragment: "Fragment",

@@ -12,6 +12,7 @@ import { createWhatsAppHandler, WHATSAPP_WEBHOOK_PATH } from "./hosting/whatsapp
 import { generateEphemeralSecret } from "./transcript/sign.js";
 import { isModerationEnabled } from "./guardrails/moderation.js";
 import { ServerEventBus } from "./server-event-bus.js";
+import { SENTIX_VERSION } from "./version.js";
 
 /**
  * Builds the whole backend: startup validation, the `Store`/`ExecutionGateway` (framework-owned,
@@ -78,6 +79,7 @@ export function createSentixServer<TAuthUser = unknown>(
   // `systemPrompt`/`ai.model` (`TurnResolutionContext`) don't affect any of these limits/flags,
   // so there's nothing here that needs to vary by caller the way a turn's own prompt/model can.
   const getHandshakeInfo = (): HandshakeInfo => ({
+    version: SENTIX_VERSION,
     maxUserInputTokens: config.guardrails?.executionLimits?.maxUserInputTokens ?? DEFAULT_MAX_USER_INPUT_TOKENS,
     maxResponseTokens: config.guardrails?.executionLimits?.maxResponseTokens ?? DEFAULT_MAX_RESPONSE_TOKENS,
     turnBudgetMs: config.gateway?.timeouts?.turnBudgetMs ?? DEFAULT_TURN_BUDGET_MS,

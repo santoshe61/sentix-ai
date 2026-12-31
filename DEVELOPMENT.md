@@ -122,6 +122,14 @@ a separate Turbo workspace with no runtime link to `apps/api`; `scripts/package-
 - copies `docs/`, the root `LICENSE`, `NOTICE`, the README and the two internal packages into `apps/api`;
 - prints the version-pinned, integrity-checked `<script>` tag for the release.
 
+**Version guard.** The widget prints a console warning when its own version differs from the backend's
+(see "Frontend" in the README), so the two must be the same number in every release. The widget gets its
+version from `apps/ui/package.json` (injected by `vite.config.ts` as `__SENTIX_VERSION__`; its own file, so
+Turbo's cache hash changes with it), the backend reads its own `package.json` at runtime. The release flow
+builds after changesets have bumped the versions, and the changesets `fixed` group keeps all packages equal.
+`package-widget.mjs` fails the pack if `apps/ui` and `apps/api` versions differ, or if `dist/sentix.js` does
+not contain that version (for example a stale Turbo cache: rebuild with `npx turbo run build --force`).
+
 It runs as `apps/api`'s `prepack` script, so a direct `npm publish` cannot ship a stale or missing
 bundle; `postpack` removes the temporary copies. `unpkg` and `jsdelivr` in `apps/api/package.json` point
 at `dist/sentix.min.js`, so the bare CDN URL `https://cdn.jsdelivr.net/npm/sentix-ai` also resolves to
