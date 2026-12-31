@@ -1,5 +1,11 @@
 # @sentix-ai/types
 
+## 0.3.0
+
+### Patch Changes
+
+- @sentix-ai/protocol@0.3.0
+
 ## 0.2.0
 
 ### Patch Changes
