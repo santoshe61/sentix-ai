@@ -67,6 +67,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          # Makes setup-node write an .npmrc that authenticates with NODE_AUTH_TOKEN (set below);
+          # without it `npm publish` fails with ENEEDAUTH because changesets/action v2 writes no .npmrc.
+          registry-url: https://registry.npmjs.org
       # Jobs do not share a filesystem, so install again; `npm run release` rebuilds before publishing.
       - run: npm ci
 
