@@ -1,5 +1,18 @@
 # sentix-ai
 
+## 0.3.0
+
+### Minor Changes
+
+- c02f099: Guided: new `legacyMediaFallback` option sends `media` blocks as text to widgets that predate them (the widget and WhatsApp now declare support through `ChatTurnRequest.uiKinds`). New `primaryLanguage(tag)` helper in `sentix-ai/protocol`. Signals are no longer replayed when a stream resumes.
+- c02f099: Widget: `init(overrides)` now repaints a running widget (language/appearance changes show without a reload); new `reInit()`, `isMounted()` and `destroy({ keepListeners, resetConversation })`. Guided flows: `message` nodes accept `optionsLabel` for a card heading that follows the language an action just set.
+
+### Patch Changes
+
+- c02f099: Widget: embedded YouTube videos now play (the player frame sends the page origin as referrer; YouTube refused to start with none). A YouTube video with no `poster` shows YouTube's thumbnail; custom `media.providers` can supply one with the new optional `posterUrl(url)`. If you set a CSP, allow `img-src https://i.ytimg.com`.
+- @sentix-ai/protocol@0.3.0
+  - @sentix-ai/types@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes
