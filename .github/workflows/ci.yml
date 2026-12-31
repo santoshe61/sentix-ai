@@ -72,14 +72,15 @@ jobs:
 
       - uses: changesets/action@v2
         with:
-          version: npm run version
-          publish: npm run release
-          title: "Version Packages"
-          commit: "Version Packages"
+          version-script: npm run version
+          publish-script: npm run release
+          pr-title: "Version Packages"
+          commit-message: "Version Packages"
           # Creates the GitHub release (tag + notes from the changelog) next to the npm publish.
-          createGithubReleases: true
+          create-github-releases: true
+          # v2 takes the token as an input (it defaults to the workflow token); spelled out here for clarity.
+          github-token: ${{ secrets.GITHUB_TOKEN }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           # setup-node (registry-url above) writes its own npm config that reads NODE_AUTH_TOKEN
           # and tells npm to use it instead of ~/.npmrc. Without this line it holds a placeholder
